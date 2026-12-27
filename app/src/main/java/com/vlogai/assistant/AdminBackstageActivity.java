@@ -37,8 +37,6 @@ import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -75,6 +73,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
     private int activeKeyIndex = 0;
     private boolean autoLogQaToDataset = true;
 
+    private String lastPrompt = "";
     private String lastReply = "";
     private String auditLog = "Ready.";
     private boolean usePkt = true;
@@ -120,9 +119,20 @@ public class AdminBackstageActivity extends AppCompatActivity {
         loadPrefs();
 
         AdminConfigClient.Config cached = adminClient.loadLocalConfig(this);
+        List<AdminConfigClient.TrainingSample> initialSamples =
+                (cached != null && cached.trainingSamples != null)
+                        ? new ArrayList<>(cached.trainingSamples)
+                        : new ArrayList<>(adminClient.getTrainingSamples());
+
         currentConfig = cached != null
-                ? cached
-                : new AdminConfigClient.Config("", true, "default", configUrl, "", adminClient.getTrainingSamples());
+                ? new AdminConfigClient.Config(
+                        cached.proxyUrl,
+                        cached.ttsEnabled,
+                        cached.activeProfile,
+                        cached.trainingUrl,
+                        cached.trainingPrompt,
+                        initialSamples)
+                : new AdminConfigClient.Config("", true, "default", configUrl, "", initialSamples);
 
         if (configUrl.isEmpty() && currentConfig.trainingUrl != null && !currentConfig.trainingUrl.isEmpty()) {
             configUrl = currentConfig.trainingUrl;
@@ -140,8 +150,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         bearerToken = sp.getString(KEY_BEARER, "");
         configUrl = sp.getString(KEY_CONFIG_URL, "");
         autoLogQaToDataset = sp.getBoolean(KEY_AUTO_LOG_QA, true);
-        activeKeyIndex = sp.getInt(KEY_ACTIVE_IDX, 0);
-        if (activeKeyIndex < 0 || activeKeyIndex >= 4) activeKeyIndex = 0;
+        activeKeyIndex = clampKeyIndex(sp.getInt(KEY_ACTIVE_IDX, 0));
 
         for (int i = 0; i < 4; i++) geminiKeys[i] = "";
         String packed = sp.getString(KEY_GEMINI_KEYS, "");
@@ -154,6 +163,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
     }
 
     private void savePrefs() {
+        activeKeyIndex = clampKeyIndex(activeKeyIndex);
         String packed = safeKey(0) + "\n" + safeKey(1) + "\n" + safeKey(2) + "\n" + safeKey(3);
         getSharedPreferences(AUTH_PREFS, MODE_PRIVATE)
                 .edit()
@@ -165,8 +175,13 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .apply();
     }
 
+    private int clampKeyIndex(int idx) {
+        return Math.max(0, Math.min(3, idx));
+    }
+
     private String safeKey(int idx) {
-        return geminiKeys[idx] == null ? "" : geminiKeys[idx].trim();
+        if (idx < 0 || idx >= 4 || geminiKeys[idx] == null) return "";
+        return geminiKeys[idx].trim();
     }
 
     private int countSavedKeys() {
@@ -175,6 +190,20 @@ public class AdminBackstageActivity extends AppCompatActivity {
             if (!safeKey(i).isEmpty()) c++;
         }
         return c;
+    }
+
+    private List<AdminConfigClient.TrainingSample> samplesList() {
+        if (currentConfig.trainingSamples == null) {
+            currentConfig = new AdminConfigClient.Config(
+                    currentConfig.proxyUrl,
+                    currentConfig.ttsEnabled,
+                    currentConfig.activeProfile,
+                    currentConfig.trainingUrl,
+                    currentConfig.trainingPrompt,
+                    new ArrayList<>()
+            );
+        }
+        return currentConfig.trainingSamples;
     }
 
     private void initTts() {
@@ -208,7 +237,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#0F1218"));
 
-        // Top Bar
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -233,7 +261,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
         topBar.addView(quickSyncBtn);
         root.addView(topBar);
 
-        // Scrollable Content
         ScrollView scroll = new ScrollView(this);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.MATCH_PARENT, 0, 1f));
 
@@ -242,7 +269,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
         container.setPadding(20, 8, 20, 20);
         scroll.addView(container);
 
-        // Clock + Timezone
         HorizontalScrollView metaScroll = new HorizontalScrollView(this);
         LinearLayout metaRow = new LinearLayout(this);
         metaRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -273,7 +299,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
         metaScroll.addView(metaRow);
         container.addView(metaScroll);
 
-        // 3x2 Grid Panel
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(14, 16, 14, 16);
@@ -293,7 +318,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
         panel.addView(grid);
         container.addView(panel);
 
-        // Quick Actions
         LinearLayout actionsRow = new LinearLayout(this);
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
         actionsRow.setPadding(0, 10, 0, 6);
@@ -337,7 +361,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
         });
         container.addView(logText);
 
-        // Floating Pill Bar
         LinearLayout pillBar = new LinearLayout(this);
         pillBar.setOrientation(LinearLayout.HORIZONTAL);
         pillBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -370,7 +393,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         liveBtn.setOnClickListener(v -> {
             liveVoiceMode = !liveVoiceMode;
             saveConfig(currentConfig.proxyUrl, liveVoiceMode, currentConfig.activeProfile,
-                    currentConfig.trainingUrl, currentConfig.trainingPrompt);
+                    currentConfig.trainingUrl, currentConfig.trainingPrompt, samplesList());
             Toast.makeText(this, liveVoiceMode ? "لائیو وائس آن" : "لائیو وائس آف", Toast.LENGTH_SHORT).show();
             if (liveVoiceMode) startVoiceCapture();
             else stopSpeaking();
@@ -386,9 +409,16 @@ public class AdminBackstageActivity extends AppCompatActivity {
         return root;
     }
 
-    private void saveConfig(String proxy, boolean ttsOn, String profile, String tUrl, String tPrompt) {
+    private void saveConfig(
+            String proxy,
+            boolean ttsOn,
+            String profile,
+            String tUrl,
+            String tPrompt,
+            List<AdminConfigClient.TrainingSample> samples
+    ) {
         currentConfig = new AdminConfigClient.Config(
-                proxy, ttsOn, profile, tUrl, tPrompt, adminClient.getTrainingSamples()
+                proxy, ttsOn, profile, tUrl, tPrompt, new ArrayList<>(samples)
         );
         adminClient.saveLocalConfig(this, currentConfig);
         updateSummary();
@@ -467,12 +497,13 @@ public class AdminBackstageActivity extends AppCompatActivity {
     }
 
     private void saveLastQaSample() {
-        String q = pillInput.getText().toString().trim();
+        String q = lastPrompt.isEmpty() ? pillInput.getText().toString().trim() : lastPrompt;
         if (q.isEmpty() || lastReply.isEmpty()) {
             Toast.makeText(this, "محفوظ کرنے کے لیے سوال اور جواب دونوں ہونے چاہئیں", Toast.LENGTH_SHORT).show();
             return;
         }
         adminClient.addTrainingSample(currentConfig.activeProfile, q, lastReply);
+        samplesList().add(new AdminConfigClient.TrainingSample(currentConfig.activeProfile, q, lastReply));
         adminClient.saveLocalConfig(this, currentConfig);
         updateSummary();
         appendLog("آخری Q&A ٹریننگ سیمپل میں محفوظ ہو گیا۔");
@@ -517,11 +548,11 @@ public class AdminBackstageActivity extends AppCompatActivity {
                     for (int i = 0; i < 4; i++) geminiKeys[i] = inputs[i].getText().toString().trim();
                     int chosen = 1;
                     try { chosen = Integer.parseInt(activeSlot.getText().toString().trim()); } catch (Exception ignored) {}
-                    activeKeyIndex = Math.max(0, Math.min(3, chosen - 1));
+                    activeKeyIndex = clampKeyIndex(chosen - 1);
                     autoLogQaToDataset = autoLogCb.isChecked();
                     savePrefs();
                     saveConfig(currentConfig.proxyUrl, ttsCb.isChecked(), currentConfig.activeProfile,
-                            currentConfig.trainingUrl, currentConfig.trainingPrompt);
+                            currentConfig.trainingUrl, currentConfig.trainingPrompt, samplesList());
                     appendLog("Keys محفوظ ہو گئیں۔ فعال کی: #" + (activeKeyIndex + 1));
                 })
                 .setNegativeButton("Cancel", null)
@@ -542,6 +573,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .setMessage("کیا آپ تمام ٹریننگ سیمپلز ختم کرنا چاہتے ہیں؟")
                 .setPositiveButton("Clear", (d, w) -> {
                     adminClient.getTrainingSamples().clear();
+                    samplesList().clear();
                     adminClient.saveLocalConfig(this, currentConfig);
                     updateSummary();
                     appendLog("تمام سیمپلز صاف کر دیے گئے۔");
@@ -582,6 +614,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
             return;
         }
 
+        lastPrompt = prompt;
         StringBuilder fullPrompt = new StringBuilder("ہمیشہ سادہ اور واضح اردو میں جواب دیں۔");
         if (currentConfig.trainingPrompt != null && !currentConfig.trainingPrompt.trim().isEmpty()) {
             fullPrompt.append("\nہدایات: ").append(currentConfig.trainingPrompt.trim());
@@ -613,20 +646,21 @@ public class AdminBackstageActivity extends AppCompatActivity {
         }
 
         final int usedIdx = keyIdx;
-        invokeGeminiAsk(safeKey(usedIdx), currentConfig.proxyUrl, urduPrompt, new GeminiClient.ResponseCallback() {
+        geminiClient.ask(safeKey(usedIdx), currentConfig.proxyUrl, urduPrompt, new GeminiClient.ResponseCallback() {
             @Override
             public void onSuccess(String reply) {
                 runOnUiThread(() -> {
                     activeKeyIndex = usedIdx;
                     savePrefs();
-                    updateSummary();
                     lastReply = reply;
 
                     if (autoLogQaToDataset) {
                         adminClient.addTrainingSample(currentConfig.activeProfile, originalPrompt, reply);
+                        samplesList().add(new AdminConfigClient.TrainingSample(
+                                currentConfig.activeProfile, originalPrompt, reply));
                         adminClient.saveLocalConfig(AdminBackstageActivity.this, currentConfig);
-                        updateSummary();
                     }
+                    updateSummary();
 
                     appendLog("آپ: " + originalPrompt + "\n\nApp Mousa (Key #" + (usedIdx + 1) + "): " + reply);
                     recordAudit("REPLY OK (Key #" + (usedIdx + 1) + ")");
@@ -642,33 +676,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 });
             }
         });
-    }
-
-    private void invokeGeminiAsk(String key, String proxy, String prompt, GeminiClient.ResponseCallback cb) {
-        try {
-            Method m4 = GeminiClient.class.getMethod(
-                    "ask", String.class, String.class, String.class, GeminiClient.ResponseCallback.class);
-            m4.invoke(geminiClient, key, proxy, prompt, cb);
-            return;
-        } catch (NoSuchMethodException ignored) {
-        } catch (Exception e) {
-            cb.onError(e.getMessage());
-            return;
-        }
-
-        try {
-            Field fKey = GeminiClient.class.getDeclaredField("apiKey");
-            fKey.setAccessible(true);
-            fKey.set(geminiClient, key);
-        } catch (Exception ignored) {
-        }
-
-        try {
-            Method m2 = GeminiClient.class.getMethod("ask", String.class, GeminiClient.ResponseCallback.class);
-            m2.invoke(geminiClient, prompt, cb);
-        } catch (Exception e) {
-            cb.onError("GeminiClient ask signature mismatch: " + e.getMessage());
-        }
     }
 
     private void addTile(GridLayout grid, String label, String glyph, String hexColor, Runnable action) {
@@ -726,7 +733,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
                     bearerToken = tokenInput.getText().toString().trim();
                     savePrefs();
                     saveConfig(proxyInput.getText().toString().trim(), currentConfig.ttsEnabled,
-                            currentConfig.activeProfile, configUrl, currentConfig.trainingPrompt);
+                            currentConfig.activeProfile, configUrl, currentConfig.trainingPrompt, samplesList());
                     appendLog("Proxy & Auth محفوظ ہو گیا۔");
                 })
                 .setNegativeButton("Cancel", null)
@@ -783,7 +790,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .setView(box)
                 .setPositiveButton("Apply", (d, w) -> {
                     saveConfig(currentConfig.proxyUrl, cb.isChecked(), currentConfig.activeProfile,
-                            currentConfig.trainingUrl, currentConfig.trainingPrompt);
+                            currentConfig.trainingUrl, currentConfig.trainingPrompt, samplesList());
                     appendLog("TTS: " + (cb.isChecked() ? "ON" : "OFF"));
                 })
                 .setNeutralButton("Test Voice", (d, w) -> {
@@ -811,7 +818,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
                     String p = prof.getText().toString().trim();
                     if (p.isEmpty()) p = "default";
                     saveConfig(currentConfig.proxyUrl, currentConfig.ttsEnabled, p,
-                            currentConfig.trainingUrl, prompt.getText().toString().trim());
+                            currentConfig.trainingUrl, prompt.getText().toString().trim(), samplesList());
                     appendLog("Profile saved: " + p);
                 })
                 .setNegativeButton("Cancel", null)
@@ -831,19 +838,22 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .setTitle("Add Training Sample")
                 .setView(dialogBox(q, a, null))
                 .setPositiveButton("Add", (d, w) -> {
-                    adminClient.addTrainingSample(currentConfig.activeProfile,
-                            q.getText().toString().trim(), a.getText().toString().trim());
+                    String prompt = q.getText().toString().trim();
+                    String answer = a.getText().toString().trim();
+                    adminClient.addTrainingSample(currentConfig.activeProfile, prompt, answer);
+                    samplesList().add(new AdminConfigClient.TrainingSample(
+                            currentConfig.activeProfile, prompt, answer));
                     adminClient.saveLocalConfig(this, currentConfig);
                     updateSummary();
-                    appendLog("Sample added. Total: " + adminClient.getTrainingSamples().size());
+                    appendLog("Sample added. Total: " + samplesList().size());
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
     private void openDatasetManagerDialog() {
-        List<?> samples = adminClient.getTrainingSamples();
-        if (samples == null || samples.isEmpty()) {
+        List<AdminConfigClient.TrainingSample> samples = samplesList();
+        if (samples.isEmpty()) {
             new AlertDialog.Builder(this)
                     .setTitle("Training Dataset")
                     .setMessage("کوئی سیمپل محفوظ نہیں ہے۔")
@@ -855,8 +865,9 @@ public class AdminBackstageActivity extends AppCompatActivity {
 
         String[] labels = new String[samples.size()];
         for (int i = 0; i < samples.size(); i++) {
-            labels[i] = (i + 1) + ". " + String.valueOf(samples.get(i));
-            if (labels[i].length() > 90) labels[i] = labels[i].substring(0, 90) + "...";
+            AdminConfigClient.TrainingSample s = samples.get(i);
+            String line = (i + 1) + ". [" + s.profile + "] " + s.prompt + " -> " + s.response;
+            labels[i] = line.length() > 90 ? line.substring(0, 90) + "..." : line;
         }
 
         new AlertDialog.Builder(this)
@@ -874,7 +885,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
     }
 
     private void openJsonlDialog() {
-        String jsonl = adminClient.exportJsonl(adminClient.getTrainingSamples());
+        String jsonl = adminClient.exportJsonl(samplesList());
         if (jsonl.isEmpty()) {
             appendLog("No samples to export.");
             return;
@@ -947,7 +958,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
                     + " | TTS: " + (currentConfig.ttsEnabled ? "ON" : "OFF")
                     + " | Keys: " + keyState
                     + " | AutoLog: " + (autoLogQaToDataset ? "ON" : "OFF")
-                    + " | Samples: " + adminClient.getTrainingSamples().size());
+                    + " | Samples: " + samplesList().size());
         }
     }
 
@@ -963,7 +974,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        clockHandler.removeCallbacks(clockRunnable);
+        clockHandler.removeCallbacksAndMessages(null);
         if (tts != null) {
             tts.stop();
             tts.shutdown();
