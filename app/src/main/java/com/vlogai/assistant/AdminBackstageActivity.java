@@ -19,6 +19,7 @@ import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -37,6 +38,8 @@ import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -56,7 +59,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
 
     private AdminConfigClient adminClient;
     private AdminConfigClient.Config currentConfig;
-    private GeminiClient geminiClient;
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -115,7 +117,6 @@ public class AdminBackstageActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         adminClient = new AdminConfigClient();
-        geminiClient = new GeminiClient();
         loadPrefs();
 
         AdminConfigClient.Config cached = adminClient.loadLocalConfig(this);
@@ -253,7 +254,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         title.setTextSize(19f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
-        topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        topBar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button quickSyncBtn = new Button(this);
         quickSyncBtn.setText("Sync");
@@ -262,7 +263,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         root.addView(topBar);
 
         ScrollView scroll = new ScrollView(this);
-        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.MATCH_PARENT, 0, 1f));
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -292,7 +293,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         clockText.setPadding(22, 10, 22, 10);
         clockText.setBackground(pillBg("#1A1F2B", "#2D3648"));
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cLp.setMarginStart(10);
         metaRow.addView(clockText, cLp);
 
@@ -321,7 +322,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         LinearLayout actionsRow = new LinearLayout(this);
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
         actionsRow.setPadding(0, 10, 0, 6);
-        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
 
         Button speakBtn = new Button(this);
         speakBtn.setText("Speak Last");
@@ -367,7 +368,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         pillBar.setPadding(14, 8, 14, 8);
         pillBar.setBackground(pillBg("#1A2030", "#334155"));
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pillLp.setMargins(16, 6, 16, 16);
 
         Button plusBtn = new Button(this);
@@ -381,7 +382,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         pillInput.setTextColor(Color.WHITE);
         pillInput.setBackgroundColor(Color.TRANSPARENT);
         pillInput.setPadding(12, 6, 12, 6);
-        pillBar.addView(pillInput, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        pillBar.addView(pillInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button micBtn = new Button(this);
         micBtn.setText("🎙");
@@ -440,34 +441,15 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .setTitle("App Mousa")
                 .setItems(items, (d, which) -> {
                     switch (which) {
-                        case 0:
-                            openDatasetManagerDialog();
-                            break;
-                        case 1:
-                            appendLog("Images: Ready for future media module.");
-                            break;
-                        case 2:
-                            appendLog("Scheduled: No active tasks.");
-                            break;
-                        case 3:
-                            openProfileDialog();
-                            break;
-                        case 4:
-                            appendLog("Videos: Ready for future media module.");
-                            break;
-                        case 5:
-                            openAddSampleDialog();
-                            break;
-                        case 6:
-                            openAuditDialog();
-                            break;
-                        case 7:
-                            stopSpeaking();
-                            appendLog("آواز روک دی گئی۔");
-                            break;
-                        case 8:
-                            openGeminiKeyDialog();
-                            break;
+                        case 0: openDatasetManagerDialog(); break;
+                        case 1: appendLog("Images: Ready."); break;
+                        case 2: appendLog("Scheduled: No active tasks."); break;
+                        case 3: openProfileDialog(); break;
+                        case 4: appendLog("Videos: Ready."); break;
+                        case 5: openAddSampleDialog(); break;
+                        case 6: openAuditDialog(); break;
+                        case 7: stopSpeaking(); appendLog("آواز روک دی گئی۔"); break;
+                        case 8: openGeminiKeyDialog(); break;
                     }
                 })
                 .setNegativeButton("Close", null)
@@ -646,7 +628,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         }
 
         final int usedIdx = keyIdx;
-        geminiClient.ask(safeKey(usedIdx), currentConfig.proxyUrl, urduPrompt, new GeminiClient.ResponseCallback() {
+        invokeGeminiClient(safeKey(usedIdx), currentConfig.proxyUrl, urduPrompt, new GeminiClient.ResponseCallback() {
             @Override
             public void onSuccess(String reply) {
                 runOnUiThread(() -> {
@@ -678,6 +660,43 @@ public class AdminBackstageActivity extends AppCompatActivity {
         });
     }
 
+    private void invokeGeminiClient(String apiKey, String proxyUrl, String prompt, GeminiClient.ResponseCallback cb) {
+        try {
+            Object client = createClientInstance(apiKey, proxyUrl);
+            for (Method m : GeminiClient.class.getMethods()) {
+                if (!m.getName().equals("ask")) continue;
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length == 4 && params[0] == String.class && params[1] == String.class && params[2] == String.class) {
+                    m.invoke(client, apiKey, proxyUrl, prompt, cb);
+                    return;
+                }
+                if (params.length == 2 && params[0] == String.class) {
+                    m.invoke(client, prompt, cb);
+                    return;
+                }
+            }
+            cb.onError("Compatible GeminiClient.ask() method not found.");
+        } catch (Exception e) {
+            cb.onError(e.getMessage() != null ? e.getMessage() : "GeminiClient call failed");
+        }
+    }
+
+    private Object createClientInstance(String apiKey, String proxyUrl) throws Exception {
+        for (Constructor<?> c : GeminiClient.class.getConstructors()) {
+            Class<?>[] p = c.getParameterTypes();
+            if (p.length == 3 && p[0] == String.class && p[1] == String.class && p[2] == String.class) {
+                return c.newInstance(apiKey, proxyUrl, "gemini-2.0-flash");
+            }
+        }
+        for (Constructor<?> c : GeminiClient.class.getConstructors()) {
+            Class<?>[] p = c.getParameterTypes();
+            if (p.length == 1 && p[0] == String.class) {
+                return c.newInstance(apiKey);
+            }
+        }
+        return GeminiClient.class.getDeclaredConstructor().newInstance();
+    }
+
     private void addTile(GridLayout grid, String label, String glyph, String hexColor, Runnable action) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
@@ -698,6 +717,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
         badge.setShape(GradientDrawable.RECTANGLE);
         badge.setCornerRadius(32f);
         badge.setColor(Color.parseColor(hexColor));
+        icon.setBackground(badge);
         tile.addView(icon, new LinearLayout.LayoutParams(120, 120));
 
         TextView text = new TextView(this);
