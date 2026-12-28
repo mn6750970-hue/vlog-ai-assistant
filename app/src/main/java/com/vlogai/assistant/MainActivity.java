@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.Voice;
@@ -54,6 +55,11 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
 
     private static final int REQ_PERM = 101;
     private static final int REQ_SPEECH = 205;
+    private static final int REQ_PICK_IMAGE = 301;
+    private static final int REQ_PICK_VIDEO = 302;
+    private static final int REQ_CAPTURE_IMAGE = 303;
+    private static final int REQ_RECORD_AUDIO = 304;
+
     private static final String DEFAULT_CONFIG_URL = "";
     private static final String DEFAULT_BEARER_TOKEN = "";
     private static final String DEFAULT_MODEL = "gemini-2.5-flash";
@@ -194,7 +200,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         pill.setBackground(pillBg);
 
         Button plusBtn = makeRoundBtn("+", BG_GOLDEN_CARD, TEXT_DARK);
-        plusBtn.setOnClickListener(v -> PlusComposerHelper.showAttachmentSheet(this));
+        plusBtn.setOnClickListener(v -> showAttachmentDialog());
         pill.addView(plusBtn);
 
         promptInput = new EditText(this);
@@ -240,6 +246,49 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         setContentView(root);
         requestBasicPermissions();
         loadCachedConfigOnStart();
+    }
+
+    private void showAttachmentDialog() {
+        String[] options = {
+                "Photo (Gallery)",
+                "Video (Gallery)",
+                "Camera Photo",
+                "Record Audio"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Attach Media")
+                .setItems(options, (d, which) -> {
+                    if (which == 0) {
+                        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                        intent.setType("image/*");
+                        startActivityForResult(Intent.createChooser(intent, "Select Photo"), REQ_PICK_IMAGE);
+                    } else if (which == 1) {
+                        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+                        intent.setType("video/*");
+                        startActivityForResult(Intent.createChooser(intent, "Select Video"), REQ_PICK_VIDEO);
+                    } else if (which == 2) {
+                        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        try {
+                            startActivityForResult(intent, REQ_CAPTURE_IMAGE);
+                        } catch (Exception e) {
+                            Toast.makeText(this, "Camera unavailable", Toast.LENGTH_SHORT).show();
+                        }
+                    } else {
+                        Intent intent = new Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION);
+                        try {
+                            startActivityForResult(intent, REQ_RECORD_AUDIO);
+                        } catch (Exception e) {
+                            Toast.makeText(this, "Audio recorder unavailable", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private String describeUri(Uri uri) {
+        if (uri == null) return "none";
+        String last = uri.getLastPathSegment();
+        return TextUtils.isEmpty(last) ? uri.toString() : last;
     }
 
     private void loadTrainingMeta(SharedPreferences prefs) {
@@ -418,13 +467,13 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         }
 
         Uri uri = data.getData();
-        if (requestCode == PlusComposerHelper.REQ_PICK_IMAGE) {
+        if (requestCode == REQ_PICK_IMAGE) {
             setAttachment(uri, "image");
-        } else if (requestCode == PlusComposerHelper.REQ_PICK_VIDEO) {
+        } else if (requestCode == REQ_PICK_VIDEO) {
             setAttachment(uri, "video");
-        } else if (requestCode == PlusComposerHelper.REQ_CAPTURE_IMAGE) {
+        } else if (requestCode == REQ_CAPTURE_IMAGE) {
             setAttachment(uri != null ? uri : Uri.parse("camera://captured"), "camera");
-        } else if (requestCode == PlusComposerHelper.REQ_RECORD_AUDIO) {
+        } else if (requestCode == REQ_RECORD_AUDIO) {
             setAttachment(uri != null ? uri : Uri.parse("audio://recorded"), "audio");
         }
     }
@@ -439,7 +488,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         String displayUser = text;
         if (attachedUri != null) {
             displayUser = (TextUtils.isEmpty(text) ? "" : text + "\n")
-                    + "[" + attachedType + ": " + PlusComposerHelper.describeUri(attachedUri) + "]";
+                    + "[" + attachedType + ": " + describeUri(attachedUri) + "]";
         }
         lastPrompt = displayUser;
         addBubble("You", displayUser, true);
