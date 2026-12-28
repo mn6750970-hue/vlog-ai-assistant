@@ -1,1303 +1,1142 @@
 package com.vlogai.assistant;
 
-import android.Manifest;
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
+import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
+import android.app.Application;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.SweepGradient;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.provider.MediaStore;
-import android.speech.RecognizerIntent;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.Voice;
-import android.text.Editable;
-import android.text.TextUtils;
-import android.text.TextWatcher;
-import android.view.Gravity;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.LinearInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.File;
-import java.io.FileOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
-import java.util.Date;
-import java.util.HashMap;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
-public class MainActivity extends AppCompatActivity implements TopBarSettingsHelper.TopBarListener {
+public final class MusaGoldenOverlayHelper {
 
-    private static final int REQ_PERM = 101;
-    private static final int REQ_SPEECH = 205;
-    private static final int REQ_PICK_IMAGE = 301;
-    private static final int REQ_PICK_VIDEO = 302;
-    private static final int REQ_CAPTURE_IMAGE = 303;
-    private static final int REQ_RECORD_AUDIO = 304;
+    public static final String[] PALETTE_NAMES = new String[]{
+            "Bronze Gold",
+            "Cyan & Gold",
+            "Rose Amber",
+            "Emerald Gold",
+            "Solar Fire",
+            "Royal Violet",
+            "Glacier Neon",
+            "Champagne Dusk"
+    };
 
-    private static final String DEFAULT_CONFIG_URL = "";
-    private static final String DEFAULT_BEARER_TOKEN = "";
-    private static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    private static final int[][] PALETTES = new int[][]{
+            new int[]{0xFFFFD54F, 0xFFFF9100, 0xFFFFF3B0, 0xFFD4AF37, 0xFF8A5A00},
+            new int[]{0xFF00E5FF, 0xFFFFD54F, 0xFF2979FF, 0xFFFFF3B0, 0xFF00B0FF},
+            new int[]{0xFFFF4081, 0xFFFFD54F, 0xFFE040FB, 0xFFFF9100, 0xFFFF80AB},
+            new int[]{0xFF00E676, 0xFFFFD54F, 0xFF1DE9B6, 0xFFFFB300, 0xFF00BFA5},
+            new int[]{0xFFFF3D00, 0xFFFFD54F, 0xFFFF9100, 0xFFFFEA00, 0xFFD50000},
+            new int[]{0xFFB388FF, 0xFFFFD54F, 0xFF7C4DFF, 0xFFE1BEE7, 0xFF4A148C},
+            new int[]{0xFF18FFFF, 0xFF64FFDA, 0xFF40C4FF, 0xFFFFE57F, 0xFF00838F},
+            new int[]{0xFFFFAB91, 0xFFFFD54F, 0xFFFF7043, 0xFFFFF8E1, 0xFF6D4C41}
+    };
 
-    private static final String KEY_SYSTEM_PROMPT = "musa_system_prompt";
-    private static final String KEY_DRAFT = "musa_draft_prompt";
-    private static final String KEY_SCRATCHPAD = "musa_scratchpad";
-    private static final String KEY_TTS_RATE = "musa_tts_rate";
-    private static final String KEY_TTS_PITCH = "musa_tts_pitch";
-    private static final String KEY_VOICE_PERSONA = "musa_voice_persona";
-    private static final String KEY_REPLY_LANG_HINT = "musa_reply_lang_hint";
-    private static final String KEY_TRAINING_META = "musa_training_meta_json";
+    private static final String PREFS_NAME = "musa_golden_prefs";
+    private static final String KEY_PALETTE_INDEX = "active_palette_index";
+    private static final String KEY_AUTO_CYCLE = "auto_cycle_enabled";
+    private static final String KEY_SPARKS_ENABLED = "touch_sparks_enabled";
 
-    // Full-screen White + Soft Golden palette (no black)
-    private static final int BG_WHITE = Color.parseColor("#FFFFFF");
-    private static final int BG_GOLDEN_SOFT = Color.parseColor("#FBF5E6");
-    private static final int BG_GOLDEN_CARD = Color.parseColor("#F3E3B3");
-    private static final int GOLD_ACCENT = Color.parseColor("#B8860B");
-    private static final int GOLD_BORDER = Color.parseColor("#D4AF37");
-    private static final int TEXT_DARK = Color.parseColor("#1F1A11");
-    private static final int TEXT_MUTED = Color.parseColor("#6E5D3B");
+    private static final String TAG_OVERLAY = "musa_orbit_border_overlay";
+    private static final String TAG_SHIMMER = "musa_golden_shimmer_overlay";
+    private static final String TAG_SPARKS = "musa_touch_sparks_overlay";
+    private static final int TAG_GESTURE_KEY = 0x7F0A0001;
 
-    private ScrollView chatScroll;
-    private LinearLayout chatMessages;
-    private TextView attachmentChip;
-    private EditText promptInput;
+    private static final WeakHashMap<View, ValueAnimator> BG_ANIMATORS = new WeakHashMap<>();
+    private static final WeakHashMap<View, ValueAnimator> PILL_STROKE_ANIMATORS = new WeakHashMap<>();
+    private static final WeakHashMap<View, ObjectAnimator> PILL_PULSE_ANIMATORS = new WeakHashMap<>();
+    private static final Set<Application> HOOKED_APPS =
+            Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<ViewGroup> WATCHED_CONTAINERS =
+            Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<View> BOUND_TARGETS =
+            Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<String> REGISTERED_MODULE_CLASSES =
+            Collections.synchronizedSet(new LinkedHashSet<>());
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
-    private Uri attachedUri;
-    private String attachedType = "";
+    private static int activePaletteIndex = 0;
+    private static boolean paletteLoaded = false;
 
-    private GeminiClient geminiClient;
-    private AdminConfigClient adminClient;
-    private AdminConfigClient.Config currentConfig;
-
-    private TextToSpeech tts;
-    private boolean ttsReady = false;
-    private boolean ttsEnabled = true;
-    private float ttsRate = 1.0f;
-    private float ttsPitch = 1.0f;
-    private String voicePersona = "normal"; // normal, girl, boy, elder
-    private String replyLanguageHint = "Auto"; // Auto, Urdu, English
-    private String lastSpokenLocaleTag = "ur-PK";
-
-    private String activeProfile = "default";
-    private String activeMode = "Auto";
-    private String systemPrompt = "";
-    private String scratchpad = "";
-    private String lastRawPrompt = "";
-    private String lastPrompt = "";
-    private String lastReply = "";
-
-    private final List<String> chatHistory = new ArrayList<>();
-    private final List<String> bookmarks = new ArrayList<>();
-    private final JSONArray trainingMeta = new JSONArray();
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-        activeMode = prefs.getString(TopBarSettingsHelper.KEY_MODE, "Auto");
-        ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, true);
-        voicePersona = prefs.getString(KEY_VOICE_PERSONA, "normal");
-        replyLanguageHint = prefs.getString(KEY_REPLY_LANG_HINT, "Auto");
-        ttsRate = prefs.getFloat(KEY_TTS_RATE, 1.0f);
-        ttsPitch = prefs.getFloat(KEY_TTS_PITCH, 1.0f);
-        systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, "");
-        scratchpad = prefs.getString(KEY_SCRATCHPAD, "");
-        loadTrainingMeta(prefs);
-
-        adminClient = new AdminConfigClient();
-        rebuildGeminiClientFromPrefs(null);
-        initTts();
-
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BG_WHITE);
-
-        LinearLayout mainCol = new LinearLayout(this);
-        mainCol.setOrientation(LinearLayout.VERTICAL);
-        mainCol.setBackgroundColor(BG_WHITE);
-        mainCol.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // Top Bar with menu / settings trigger
-        View topBar = TopBarSettingsHelper.buildTopBar(this, "App Musa", null, this);
-        topBar.setBackgroundColor(BG_GOLDEN_SOFT);
-        mainCol.addView(topBar);
-
-        // Full-Screen Chat Flow
-        chatScroll = new ScrollView(this);
-        chatScroll.setFillViewport(true);
-        chatScroll.setBackgroundColor(BG_WHITE);
-        chatScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        chatMessages = new LinearLayout(this);
-        chatMessages.setOrientation(LinearLayout.VERTICAL);
-        chatMessages.setBackgroundColor(BG_WHITE);
-        chatMessages.setPadding(dp(14), dp(12), dp(14), dp(116));
-        chatScroll.addView(chatMessages);
-
-        mainCol.addView(chatScroll);
-        root.addView(mainCol);
-
-        // Floating Bottom Composer Dock (+, Mic, Send, Live)
-        LinearLayout composerDock = new LinearLayout(this);
-        composerDock.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        dockLp.setMargins(dp(12), dp(8), dp(12), dp(14));
-        composerDock.setLayoutParams(dockLp);
-
-        attachmentChip = new TextView(this);
-        attachmentChip.setVisibility(View.GONE);
-        attachmentChip.setTextColor(TEXT_DARK);
-        attachmentChip.setTextSize(12f);
-        attachmentChip.setPadding(dp(12), dp(6), dp(12), dp(6));
-        GradientDrawable chipBg = new GradientDrawable();
-        chipBg.setCornerRadius(dp(14));
-        chipBg.setColor(BG_GOLDEN_CARD);
-        chipBg.setStroke(dp(1), GOLD_BORDER);
-        attachmentChip.setBackground(chipBg);
-        attachmentChip.setOnClickListener(v -> clearAttachment());
-        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chipLp.setMargins(dp(4), 0, dp(4), dp(6));
-        attachmentChip.setLayoutParams(chipLp);
-        composerDock.addView(attachmentChip);
-
-        LinearLayout pill = new LinearLayout(this);
-        pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(8), dp(6), dp(8), dp(6));
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setCornerRadius(dp(28));
-        pillBg.setColor(BG_GOLDEN_SOFT);
-        pillBg.setStroke(dp(1), GOLD_BORDER);
-        pill.setBackground(pillBg);
-
-        Button plusBtn = makeRoundBtn("+", BG_GOLDEN_CARD, TEXT_DARK);
-        plusBtn.setOnClickListener(v -> showAttachmentDialog());
-        pill.addView(plusBtn);
-
-        promptInput = new EditText(this);
-        promptInput.setHint("Ask App Musa...");
-        promptInput.setTextColor(TEXT_DARK);
-        promptInput.setHintTextColor(TEXT_MUTED);
-        promptInput.setBackground(null);
-        promptInput.setSingleLine(false);
-        promptInput.setMaxLines(4);
-        promptInput.setPadding(dp(10), dp(8), dp(8), dp(8));
-        promptInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        String savedDraft = prefs.getString(KEY_DRAFT, "");
-        if (!TextUtils.isEmpty(savedDraft)) {
-            promptInput.setText(savedDraft);
-            promptInput.setSelection(savedDraft.length());
-        }
-        promptInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override
-            public void afterTextChanged(Editable s) {
-                getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit().putString(KEY_DRAFT, s.toString()).apply();
-            }
-        });
-        pill.addView(promptInput);
-
-        Button micBtn = makeRoundBtn("Mic", BG_GOLDEN_CARD, TEXT_DARK);
-        micBtn.setOnClickListener(v -> startVoiceInput());
-        pill.addView(micBtn);
-
-        Button sendBtn = makeRoundBtn("Send", GOLD_ACCENT, BG_WHITE);
-        sendBtn.setOnClickListener(v -> sendMessageFlow());
-        pill.addView(sendBtn);
-
-        Button liveBtn = makeRoundBtn("Live", BG_GOLDEN_CARD, GOLD_ACCENT);
-        liveBtn.setOnClickListener(v -> toggleLiveVoice());
-        pill.addView(liveBtn);
-
-        composerDock.addView(pill);
-        root.addView(composerDock);
-
-        setContentView(root);
-        requestBasicPermissions();
-        loadCachedConfigOnStart();
+    static {
+        REGISTERED_MODULE_CLASSES.add("com.vlogai.assistant.MusaAutoHook");
+        REGISTERED_MODULE_CLASSES.add("com.vlogai.assistant.TopBarSettingsHelper");
+        REGISTERED_MODULE_CLASSES.add("com.vlogai.assistant.MusaThemeBridge");
     }
 
-    private void showAttachmentDialog() {
-        String[] options = {
-                "Photo (Gallery)",
-                "Video (Gallery)",
-                "Camera Photo",
-                "Record Audio"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Attach Media")
-                .setItems(options, (d, which) -> {
-                    if (which == 0) {
-                        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-                        intent.setType("image/*");
-                        startActivityForResult(Intent.createChooser(intent, "Select Photo"), REQ_PICK_IMAGE);
-                    } else if (which == 1) {
-                        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
-                        intent.setType("video/*");
-                        startActivityForResult(Intent.createChooser(intent, "Select Video"), REQ_PICK_VIDEO);
-                    } else if (which == 2) {
-                        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                        try {
-                            startActivityForResult(intent, REQ_CAPTURE_IMAGE);
-                        } catch (Exception e) {
-                            Toast.makeText(this, "Camera unavailable", Toast.LENGTH_SHORT).show();
-                        }
+    private MusaGoldenOverlayHelper() {
+    }
+
+    public static void registerModuleClass(String fqcn) {
+        if (fqcn != null && !fqcn.trim().isEmpty()) {
+            REGISTERED_MODULE_CLASSES.add(fqcn.trim());
+        }
+    }
+
+    public static void bindTarget(View target) {
+        if (target == null) return;
+        BOUND_TARGETS.add(target);
+        applyThemeToBoundTarget(target);
+    }
+
+    public static void autoLinkKnownModules(Context context, View rootView) {
+        if (context == null) return;
+        int[] palette = PALETTES[activePaletteIndex];
+        String paletteName = getActivePaletteName();
+
+        List<String> snapshot;
+        synchronized (REGISTERED_MODULE_CLASSES) {
+            snapshot = new ArrayList<>(REGISTERED_MODULE_CLASSES);
+        }
+
+        for (String className : snapshot) {
+            try {
+                Class<?> clazz = Class.forName(className);
+                if (context instanceof Activity) {
+                    invokeIfPresent(clazz, "attachToActivity",
+                            new Class<?>[]{Activity.class},
+                            new Object[]{context});
+                }
+                if (rootView != null) {
+                    invokeIfPresent(clazz, "applyMusaTheme",
+                            new Class<?>[]{Context.class, View.class, int[].class, String.class},
+                            new Object[]{context, rootView, palette, paletteName});
+                }
+                invokeIfPresent(clazz, "syncTheme",
+                        new Class<?>[]{int.class, String.class},
+                        new Object[]{palette[0], paletteName});
+                invokeIfPresent(clazz, "setPalette",
+                        new Class<?>[]{int[].class},
+                        new Object[]{palette});
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void invokeIfPresent(Class<?> clazz, String methodName, Class<?>[] types, Object[] args) {
+        try {
+            Method m = clazz.getDeclaredMethod(methodName, types);
+            if (!Modifier.isStatic(m.getModifiers())) return;
+            m.setAccessible(true);
+            m.invoke(null, args);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void enableAutoDiscovery(Application app) {
+        if (app == null || HOOKED_APPS.contains(app)) return;
+        HOOKED_APPS.add(app);
+        ensurePaletteLoaded(app);
+
+        app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {
+                MAIN_HANDLER.post(() -> attachToActivity(activity));
+            }
+
+            @Override
+            public void onActivityStarted(@NonNull Activity activity) {
+            }
+
+            @Override
+            public void onActivityResumed(@NonNull Activity activity) {
+                View root = activity.findViewById(android.R.id.content);
+                if (root != null) {
+                    attachAll(activity, root);
+                    setPaused(root, false);
+                    watchAllContainers(root);
+                    autoLinkKnownModules(activity, root);
+                }
+            }
+
+            @Override
+            public void onActivityPaused(@NonNull Activity activity) {
+                View root = activity.findViewById(android.R.id.content);
+                if (root != null) {
+                    setPaused(root, true);
+                }
+            }
+
+            @Override
+            public void onActivityStopped(@NonNull Activity activity) {
+            }
+
+            @Override
+            public void onActivitySaveInstanceState(@NonNull Activity activity, @NonNull Bundle outState) {
+            }
+
+            @Override
+            public void onActivityDestroyed(@NonNull Activity activity) {
+                View root = activity.findViewById(android.R.id.content);
+                if (root != null) {
+                    detachAll(root);
+                }
+            }
+        });
+    }
+
+    public static void attachToActivity(Activity activity) {
+        if (activity == null) return;
+        if (activity.getApplication() != null) {
+            enableAutoDiscovery(activity.getApplication());
+        }
+        ensurePaletteLoaded(activity);
+        View root = activity.findViewById(android.R.id.content);
+        if (root != null) {
+            attachAll(activity, root);
+            enableGestureControls(activity, root);
+            watchAllContainers(root);
+            autoLinkKnownModules(activity, root);
+        }
+    }
+
+    public static void attachAll(Context context, View rootView) {
+        if (context == null || rootView == null) return;
+        ensurePaletteLoaded(context);
+        animateBackground(rootView, activePaletteIndex);
+        attachShimmerSweep(context, rootView);
+        applyPillBlink(rootView, activePaletteIndex);
+        attachOrbitBorder(context, rootView);
+        attachTouchSparks(context, rootView);
+        syncComposerDock(rootView);
+        watchAllContainers(rootView);
+        syncBoundTargets();
+    }
+
+    public static void detachAll(View rootView) {
+        if (rootView == null) return;
+        ValueAnimator bgAnim = BG_ANIMATORS.remove(rootView);
+        if (bgAnim != null) bgAnim.cancel();
+
+        View pill = findMusaPillContainer(rootView);
+        if (pill != null) {
+            ValueAnimator sAnim = PILL_STROKE_ANIMATORS.remove(pill);
+            if (sAnim != null) sAnim.cancel();
+            ObjectAnimator pAnim = PILL_PULSE_ANIMATORS.remove(pill);
+            if (pAnim != null) pAnim.cancel();
+        }
+
+        if (rootView instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) rootView;
+            removeByTag(vg, TAG_OVERLAY);
+            removeByTag(vg, TAG_SHIMMER);
+            removeByTag(vg, TAG_SPARKS);
+        }
+    }
+
+    private static void removeByTag(ViewGroup vg, String tag) {
+        View v = vg.findViewWithTag(tag);
+        if (v != null) vg.removeView(v);
+    }
+
+    public static void setPaused(View rootView, boolean paused) {
+        if (!(rootView instanceof ViewGroup)) return;
+        ViewGroup vg = (ViewGroup) rootView;
+
+        ValueAnimator bgAnim = BG_ANIMATORS.get(rootView);
+        if (bgAnim != null) {
+            if (paused && bgAnim.isRunning()) bgAnim.pause();
+            else if (!paused && bgAnim.isPaused()) bgAnim.resume();
+        }
+
+        View pill = findMusaPillContainer(rootView);
+        if (pill != null) {
+            ValueAnimator sAnim = PILL_STROKE_ANIMATORS.get(pill);
+            if (sAnim != null) {
+                if (paused && sAnim.isRunning()) sAnim.pause();
+                else if (!paused && sAnim.isPaused()) sAnim.resume();
+            }
+            ObjectAnimator pAnim = PILL_PULSE_ANIMATORS.get(pill);
+            if (pAnim != null) {
+                if (paused && pAnim.isRunning()) pAnim.pause();
+                else if (!paused && pAnim.isPaused()) pAnim.resume();
+            }
+        }
+
+        View border = vg.findViewWithTag(TAG_OVERLAY);
+        if (border instanceof OrbitBorderOverlayView) {
+            ((OrbitBorderOverlayView) border).setAnimationPaused(paused);
+        }
+        View shimmer = vg.findViewWithTag(TAG_SHIMMER);
+        if (shimmer instanceof ShimmerSweepView) {
+            ((ShimmerSweepView) shimmer).setAnimationPaused(paused);
+        }
+        View sparks = vg.findViewWithTag(TAG_SPARKS);
+        if (sparks instanceof TouchSparkOverlayView) {
+            ((TouchSparkOverlayView) sparks).setAnimationPaused(paused);
+        }
+    }
+
+    public static void nextPalette(View rootView) {
+        applyPaletteByIndex(rootView, (activePaletteIndex + 1) % PALETTES.length);
+        showPaletteToast(rootView);
+    }
+
+    public static void previousPalette(View rootView) {
+        int prev = (activePaletteIndex - 1 + PALETTES.length) % PALETTES.length;
+        applyPaletteByIndex(rootView, prev);
+        showPaletteToast(rootView);
+    }
+
+    public static void applyPaletteByIndex(View rootView, int index) {
+        if (index < 0 || index >= PALETTES.length) return;
+        activePaletteIndex = index;
+        if (rootView == null) return;
+
+        Context ctx = rootView.getContext();
+        savePaletteIndex(ctx, activePaletteIndex);
+        animateBackground(rootView, activePaletteIndex);
+        applyPillBlink(rootView, activePaletteIndex);
+        syncComposerDock(rootView);
+        syncBoundTargets();
+        autoLinkKnownModules(ctx, rootView);
+
+        if (rootView instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) rootView;
+            View border = vg.findViewWithTag(TAG_OVERLAY);
+            if (border instanceof OrbitBorderOverlayView) {
+                ((OrbitBorderOverlayView) border).setPaletteIndex(activePaletteIndex);
+            }
+            View shimmer = vg.findViewWithTag(TAG_SHIMMER);
+            if (shimmer instanceof ShimmerSweepView) {
+                ((ShimmerSweepView) shimmer).setAccentColor(PALETTES[activePaletteIndex][0]);
+            }
+            View sparks = vg.findViewWithTag(TAG_SPARKS);
+            if (sparks instanceof TouchSparkOverlayView) {
+                ((TouchSparkOverlayView) sparks).setAccentColor(PALETTES[activePaletteIndex][0]);
+            }
+            syncBubblesRecursive(vg);
+        }
+    }
+
+    private static void syncBoundTargets() {
+        for (View target : BOUND_TARGETS) {
+            if (target != null) {
+                applyThemeToBoundTarget(target);
+            }
+        }
+    }
+
+    private static void applyThemeToBoundTarget(View target) {
+        int[] p = PALETTES[activePaletteIndex];
+        int stroke = applyTimeOfDayTint(p[0]);
+        int fill = blendColors(0xFF160E04, p[4], 0.30f);
+        Drawable bg = target.getBackground();
+        if (bg instanceof GradientDrawable) {
+            GradientDrawable gd = (GradientDrawable) bg.mutate();
+            gd.setColor(fill);
+            gd.setStroke(2, stroke);
+        }
+        if (target instanceof TextView) {
+            ((TextView) target).setTextColor(p[2]);
+        }
+    }
+
+    public static void showPalettePickerDialog(Activity activity) {
+        if (activity == null) return;
+        ensurePaletteLoaded(activity);
+        View root = activity.findViewById(android.R.id.content);
+        SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean autoCycle = prefs.getBoolean(KEY_AUTO_CYCLE, true);
+        boolean sparks = prefs.getBoolean(KEY_SPARKS_ENABLED, true);
+
+        String[] items = new String[PALETTE_NAMES.length + 2];
+        System.arraycopy(PALETTE_NAMES, 0, items, 0, PALETTE_NAMES.length);
+        items[PALETTE_NAMES.length] = "Auto Cycle: " + (autoCycle ? "ON (Toggle)" : "OFF (Toggle)");
+        items[PALETTE_NAMES.length + 1] = "Touch Sparks: " + (sparks ? "ON (Toggle)" : "OFF (Toggle)");
+
+        new AlertDialog.Builder(activity)
+                .setTitle("Musa Golden Themes")
+                .setItems(items, (dialog, which) -> {
+                    if (which < PALETTE_NAMES.length) {
+                        applyPaletteByIndex(root, which);
+                        showPaletteToast(root);
+                    } else if (which == PALETTE_NAMES.length) {
+                        setAutoCycleEnabled(root, !autoCycle);
                     } else {
-                        Intent intent = new Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION);
-                        try {
-                            startActivityForResult(intent, REQ_RECORD_AUDIO);
-                        } catch (Exception e) {
-                            Toast.makeText(this, "Audio recorder unavailable", Toast.LENGTH_SHORT).show();
+                        setTouchSparksEnabled(root, !sparks);
+                    }
+                })
+                .show();
+    }
+
+    public static void setAutoCycleEnabled(View rootView, boolean enabled) {
+        if (rootView == null) return;
+        SharedPreferences prefs = rootView.getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(KEY_AUTO_CYCLE, enabled).apply();
+
+        if (!(rootView instanceof ViewGroup)) return;
+        View border = ((ViewGroup) rootView).findViewWithTag(TAG_OVERLAY);
+        if (border instanceof OrbitBorderOverlayView) {
+            ((OrbitBorderOverlayView) border).setAutoCycleEnabled(enabled);
+        }
+        Toast.makeText(
+                rootView.getContext(),
+                "Auto Cycle: " + (enabled ? "ON" : "OFF"),
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    public static void setTouchSparksEnabled(View rootView, boolean enabled) {
+        if (rootView == null) return;
+        SharedPreferences prefs = rootView.getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(KEY_SPARKS_ENABLED, enabled).apply();
+
+        if (!(rootView instanceof ViewGroup)) return;
+        View sparks = ((ViewGroup) rootView).findViewWithTag(TAG_SPARKS);
+        if (sparks instanceof TouchSparkOverlayView) {
+            ((TouchSparkOverlayView) sparks).setEnabledSparks(enabled);
+        }
+        Toast.makeText(
+                rootView.getContext(),
+                "Touch Sparks: " + (enabled ? "ON" : "OFF"),
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    public static String getActivePaletteName() {
+        return PALETTE_NAMES[activePaletteIndex];
+    }
+
+    public static int shiftHue(int color, float deltaDegrees) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(color, hsv);
+        hsv[0] = (hsv[0] + deltaDegrees) % 360f;
+        if (hsv[0] < 0f) hsv[0] += 360f;
+        return Color.HSVToColor(Color.alpha(color), hsv);
+    }
+
+    public static int blendColors(int colorA, int colorB, float ratio) {
+        float t = Math.max(0f, Math.min(1f, ratio));
+        int a = Color.alpha(colorA) + Math.round((Color.alpha(colorB) - Color.alpha(colorA)) * t);
+        int r = Color.red(colorA) + Math.round((Color.red(colorB) - Color.red(colorA)) * t);
+        int g = Color.green(colorA) + Math.round((Color.green(colorB) - Color.green(colorA)) * t);
+        int b = Color.blue(colorA) + Math.round((Color.blue(colorB) - Color.blue(colorA)) * t);
+        return Color.argb(a, r, g, b);
+    }
+
+    public static int applyTimeOfDayTint(int baseColor) {
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (hour >= 6 && hour < 17) {
+            return blendColors(baseColor, 0xFFFFE082, 0.14f);
+        } else if (hour >= 17 && hour < 21) {
+            return blendColors(baseColor, 0xFFFF9100, 0.22f);
+        }
+        return blendColors(baseColor, 0xFF1A237E, 0.18f);
+    }
+
+    public static void watchAllContainers(View rootView) {
+        if (!(rootView instanceof ViewGroup)) return;
+        scanContainersRecursive((ViewGroup) rootView);
+    }
+
+    private static void scanContainersRecursive(ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) child;
+                if (looksLikeDynamicList(vg) && !WATCHED_CONTAINERS.contains(vg)) {
+                    WATCHED_CONTAINERS.add(vg);
+                    syncBubbleColors(vg);
+                    vg.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                        @Override
+                        public void onChildViewAdded(View parent, View addedChild) {
+                            bindTarget(addedChild);
+                            vg.post(() -> syncBubbleColors(vg));
                         }
-                    }
-                })
-                .show();
-    }
 
-    private String describeUri(Uri uri) {
-        if (uri == null) return "none";
-        String last = uri.getLastPathSegment();
-        return TextUtils.isEmpty(last) ? uri.toString() : last;
-    }
-
-    private void loadTrainingMeta(SharedPreferences prefs) {
-        String raw = prefs.getString(KEY_TRAINING_META, "[]");
-        try {
-            JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                trainingMeta.put(arr.getJSONObject(i));
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void saveTrainingMeta() {
-        getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_TRAINING_META, trainingMeta.toString()).apply();
-    }
-
-    private Button makeRoundBtn(String text, int bgColor, int textColor) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setAllCaps(false);
-        btn.setTextSize(12f);
-        btn.setTextColor(textColor);
-        btn.setMinWidth(0);
-        btn.setMinimumWidth(0);
-        btn.setMinHeight(0);
-        btn.setMinimumHeight(0);
-        btn.setPadding(dp(10), dp(8), dp(10), dp(8));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(20));
-        bg.setColor(bgColor);
-        bg.setStroke(dp(1), GOLD_BORDER);
-        btn.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(3), 0, dp(3), 0);
-        btn.setLayoutParams(lp);
-        return btn;
-    }
-
-    private void addBubble(String sender, String text, boolean isUser) {
-        String entry = sender + ": " + text;
-        chatHistory.add(entry);
-
-        TextView bubble = new TextView(this);
-        bubble.setText(entry);
-        bubble.setTextColor(TEXT_DARK);
-        bubble.setTextSize(14f);
-        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(isUser ? BG_GOLDEN_CARD : BG_GOLDEN_SOFT);
-        bg.setStroke(dp(1), GOLD_BORDER);
-        bubble.setBackground(bg);
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.gravity = isUser ? Gravity.END : Gravity.START;
-        lp.setMargins(isUser ? dp(48) : 0, dp(5), isUser ? 0 : dp(48), dp(5));
-        bubble.setLayoutParams(lp);
-
-        bubble.setOnLongClickListener(v -> {
-            showBubbleActions(text);
-            return true;
-        });
-
-        chatMessages.addView(bubble);
-        chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
-    }
-
-    private void showBubbleActions(String text) {
-        String[] options = {
-                "Copy text", "Speak aloud", "Share text",
-                "Bookmark", "Save as Training Reply", "Use as prompt", "Stop voice"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Message options")
-                .setItems(options, (d, which) -> {
-                    if (which == 0) {
-                        copyToClipboard(text);
-                    } else if (which == 1) {
-                        speakTextForLocale(text, detectLocaleFromText(text));
-                    } else if (which == 2) {
-                        shareText(text);
-                    } else if (which == 3) {
-                        bookmarks.add(text);
-                        Toast.makeText(this, "Bookmarked (" + bookmarks.size() + ")", Toast.LENGTH_SHORT).show();
-                    } else if (which == 4) {
-                        persistTrainingPair(lastPrompt, text, "chat", 5, false);
-                    } else if (which == 5) {
-                        promptInput.setText(text);
-                        promptInput.setSelection(text.length());
-                    } else if (which == 6 && tts != null) {
-                        tts.stop();
-                    }
-                })
-                .show();
-    }
-
-    private void copyToClipboard(String text) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("App Musa", text));
-            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void shareText(String text) {
-        if (TextUtils.isEmpty(text)) {
-            Toast.makeText(this, "Share karne ke liye kuch nahi hai", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Intent intent = new Intent(Intent.ACTION_SEND);
-        intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TEXT, text);
-        startActivity(Intent.createChooser(intent, "Share via"));
-    }
-
-    private void setAttachment(Uri uri, String type) {
-        if (uri == null) return;
-        attachedUri = uri;
-        attachedType = type;
-        attachmentChip.setText("Attached [" + type + "] — tap to remove");
-        attachmentChip.setVisibility(View.VISIBLE);
-    }
-
-    private void clearAttachment() {
-        attachedUri = null;
-        attachedType = "";
-        attachmentChip.setText("");
-        attachmentChip.setVisibility(View.GONE);
-    }
-
-    private void startVoiceInput() {
-        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        Locale target = "English".equalsIgnoreCase(replyLanguageHint) ? Locale.US : new Locale("ur", "PK");
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, target);
-        intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false);
-        try {
-            startActivityForResult(intent, REQ_SPEECH);
-        } catch (Exception e) {
-            Toast.makeText(this, "Speech input unavailable", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void toggleLiveVoice() {
-        ttsEnabled = !ttsEnabled;
-        SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-        prefs.edit().putBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, ttsEnabled).apply();
-        String msg = ttsEnabled ? "Voice reply ON" : "Voice reply OFF";
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-        if (ttsEnabled && !TextUtils.isEmpty(lastReply)) {
-            speakTextForLocale(lastReply, detectLocaleFromText(lastReply));
-        } else if (!ttsEnabled && tts != null) {
-            tts.stop();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) return;
-
-        if (requestCode == REQ_SPEECH) {
-            ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (matches != null && !matches.isEmpty()) {
-                String spoken = matches.get(0);
-                lastSpokenLocaleTag = detectLocaleFromText(spoken).toLanguageTag();
-                promptInput.setText(spoken);
-                sendMessageFlow();
-            }
-            return;
-        }
-
-        Uri uri = data.getData();
-        if (requestCode == REQ_PICK_IMAGE) {
-            setAttachment(uri, "image");
-        } else if (requestCode == REQ_PICK_VIDEO) {
-            setAttachment(uri, "video");
-        } else if (requestCode == REQ_CAPTURE_IMAGE) {
-            setAttachment(uri != null ? uri : Uri.parse("camera://captured"), "camera");
-        } else if (requestCode == REQ_RECORD_AUDIO) {
-            setAttachment(uri != null ? uri : Uri.parse("audio://recorded"), "audio");
-        }
-    }
-
-    private void sendMessageFlow() {
-        String text = promptInput.getText().toString().trim();
-        if (text.isEmpty() && attachedUri == null) {
-            Toast.makeText(this, "Pehle prompt ya media attach karein", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        String displayUser = text;
-        if (attachedUri != null) {
-            displayUser = (TextUtils.isEmpty(text) ? "" : text + "\n")
-                    + "[" + attachedType + ": " + describeUri(attachedUri) + "]";
-        }
-        lastPrompt = displayUser;
-        addBubble("You", displayUser, true);
-        promptInput.setText("");
-
-        String baseQuery = TextUtils.isEmpty(text)
-                ? "Analyze attached " + attachedType + ": " + attachedUri
-                : (attachedUri != null ? text + " [Attached " + attachedType + ": " + attachedUri + "]" : text);
-
-        lastRawPrompt = baseQuery;
-        clearAttachment();
-        dispatchGeminiQuery(baseQuery);
-    }
-
-    private void regenerateLastReply() {
-        if (TextUtils.isEmpty(lastRawPrompt)) {
-            Toast.makeText(this, "Regenerate ke liye koi prompt nahi hai", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        addBubble("System", "Regenerating...", false);
-        dispatchGeminiQuery(lastRawPrompt);
-    }
-
-    private Locale detectLocaleFromText(String text) {
-        if (TextUtils.isEmpty(text)) {
-            return !TextUtils.isEmpty(lastSpokenLocaleTag)
-                    ? Locale.forLanguageTag(lastSpokenLocaleTag)
-                    : new Locale("ur", "PK");
-        }
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if ((c >= 0x0600 && c <= 0x06FF) || (c >= 0x0750 && c <= 0x077F)) {
-                return new Locale("ur", "PK");
+                        @Override
+                        public void onChildViewRemoved(View parent, View removedChild) {
+                        }
+                    });
+                }
+                scanContainersRecursive(vg);
             }
         }
-        String lower = " " + text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ") + " ";
-        String[] romanUrduCues = {
-                " kya ", " hai ", " hain ", " kaise ", " kaisi ", " batao ", " karo ",
-                " kyun ", " kyu ", " nahi ", " nahin ", " acha ", " achha ", " theek ",
-                " shukriya ", " mera ", " meri ", " aap ", " tum ", " main ", " mein "
-        };
-        for (String cue : romanUrduCues) {
-            if (lower.contains(cue)) {
-                return new Locale("ur", "PK");
-            }
-        }
-        return Locale.US;
     }
 
-    private String buildLanguageInstruction(Locale targetLocale) {
-        if ("English".equalsIgnoreCase(replyLanguageHint)) {
-            return "Reply strictly in English.";
-        }
-        if ("Urdu".equalsIgnoreCase(replyLanguageHint)) {
-            return "Reply strictly in Urdu.";
-        }
-        if (targetLocale != null && "ur".equalsIgnoreCase(targetLocale.getLanguage())) {
-            return "Reply in the same language the user spoke (Urdu).";
-        }
-        return "Reply in the same language the user spoke (English).";
-    }
-
-    private void dispatchGeminiQuery(String baseQuery) {
-        Locale detected = detectLocaleFromText(baseQuery);
-        lastSpokenLocaleTag = detected.toLanguageTag();
-
-        String langRule = buildLanguageInstruction(detected);
-        StringBuilder finalQuery = new StringBuilder();
-        finalQuery.append("[").append(langRule).append("]\n");
-        if (!TextUtils.isEmpty(systemPrompt)) {
-            finalQuery.append("[System instruction: ").append(systemPrompt).append("]\n");
-        }
-        finalQuery.append(baseQuery);
-
-        rebuildGeminiClientFromPrefs(currentConfig != null ? currentConfig.proxyUrl : null);
-
-        geminiClient.askGemini(finalQuery.toString(), new GeminiClient.ResponseCallback() {
-            @Override
-            public void onSuccess(String replyText) {
-                runOnUiThread(() -> {
-                    lastReply = replyText;
-                    addBubble("Musa", replyText, false);
-                    Locale replyLocale = detectLocaleFromText(replyText);
-                    speakTextForLocale(replyText, replyLocale);
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                runOnUiThread(() -> {
-                    addBubble("Error", errorMessage, false);
-                    speakTextForLocale(errorMessage, detected);
-                });
-            }
-        });
-    }
-
-    private void rebuildGeminiClientFromPrefs(String overrideProxy) {
-        SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-        String apiKey = firstNonEmpty(
-                prefs.getString(TopBarSettingsHelper.KEY_GEMINI_1, ""),
-                prefs.getString(TopBarSettingsHelper.KEY_GEMINI_2, ""),
-                prefs.getString(TopBarSettingsHelper.KEY_GEMINI_3, ""),
-                prefs.getString(TopBarSettingsHelper.KEY_GEMINI_4, "")
-        );
-        String proxyUrl = (overrideProxy != null && !overrideProxy.trim().isEmpty())
-                ? overrideProxy.trim()
-                : prefs.getString(TopBarSettingsHelper.KEY_PROXY_URL, "").trim();
-
-        if (geminiClient != null) geminiClient.shutdown();
-        geminiClient = !proxyUrl.isEmpty()
-                ? new GeminiClient(apiKey, DEFAULT_MODEL, proxyUrl)
-                : new GeminiClient(apiKey);
-    }
-
-    private String firstNonEmpty(String... values) {
-        if (values == null) return "";
-        for (String v : values) {
-            if (v != null && !v.trim().isEmpty()) return v.trim();
-        }
-        return "";
-    }
-
-    private void loadCachedConfigOnStart() {
-        AdminConfigClient.Config cached = adminClient.loadLocalConfig(this);
-        if (cached != null) {
-            applyConfig(cached, false);
-        }
-        addBubble("Musa", "Ready (" + activeMode + " | voice: " + voicePersona + " | lang: " + replyLanguageHint + ").", false);
-    }
-
-    private void applyConfig(AdminConfigClient.Config config, boolean persistLocally) {
-        currentConfig = config;
-        activeProfile = config.activeProfile.isEmpty() ? "default" : config.activeProfile;
-        SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-        ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, config.ttsEnabled);
-        rebuildGeminiClientFromPrefs(config.proxyUrl);
-        if (persistLocally) adminClient.saveLocalConfig(this, config);
-    }
-
-    private void syncAdminFlow() {
-        if (DEFAULT_CONFIG_URL.trim().isEmpty()) {
-            Toast.makeText(this, "DEFAULT_CONFIG_URL set nahi hai", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        adminClient.fetchConfig(DEFAULT_CONFIG_URL, DEFAULT_BEARER_TOKEN, new AdminConfigClient.ConfigCallback() {
-            @Override
-            public void onLoaded(AdminConfigClient.Config config) {
-                runOnUiThread(() -> {
-                    applyConfig(config, true);
-                    addBubble("System", "Admin synced: " + activeProfile, false);
-                    speakTextForLocale("Admin synced", Locale.US);
-                });
-            }
-
-            @Override
-            public void onError(String error) {
-                runOnUiThread(() -> addBubble("System", "Sync error: " + error, false));
-            }
-        });
-    }
-
-    private void showSaveSampleDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(18), dp(12), dp(18), dp(6));
-
-        EditText qInput = new EditText(this);
-        qInput.setHint("Prompt");
-        qInput.setText(promptInput.getText().toString().trim().isEmpty()
-                ? lastPrompt : promptInput.getText().toString().trim());
-        box.addView(qInput);
-
-        EditText rInput = new EditText(this);
-        rInput.setHint("Expected response");
-        rInput.setText(lastReply);
-        box.addView(rInput);
-
-        EditText tagInput = new EditText(this);
-        tagInput.setHint("Tag (e.g. urdu, code, faq)");
-        tagInput.setText("general");
-        box.addView(tagInput);
-
-        EditText ratingInput = new EditText(this);
-        ratingInput.setHint("Rating 1-5 (default 5)");
-        ratingInput.setText("5");
-        box.addView(ratingInput);
-
-        new AlertDialog.Builder(this)
-                .setTitle("Save Training Sample")
-                .setView(box)
-                .setPositiveButton("Save", (d, w) -> {
-                    String q = qInput.getText().toString().trim();
-                    String r = rInput.getText().toString().trim();
-                    String tag = tagInput.getText().toString().trim();
-                    if (TextUtils.isEmpty(tag)) tag = "general";
-                    int rating = 5;
-                    try {
-                        rating = Math.max(1, Math.min(5, Integer.parseInt(ratingInput.getText().toString().trim())));
-                    } catch (Exception ignored) {
-                    }
-                    if (q.isEmpty() && r.isEmpty()) {
-                        Toast.makeText(this, "Prompt ya jawab zaroori hai", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    persistTrainingPair(q, r, tag, rating, true);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void persistTrainingPair(String q, String r, String tag, int rating, boolean checkDuplicate) {
-        if (checkDuplicate && isDuplicatePrompt(q)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Duplicate detected")
-                    .setMessage("Is prompt ka sample pehle se maujood hai. Phir bhi save karein?")
-                    .setPositiveButton("Save anyway", (d, w) -> commitTrainingPair(q, r, tag, rating))
-                    .setNegativeButton("Cancel", null)
-                    .show();
-            return;
-        }
-        commitTrainingPair(q, r, tag, rating);
-    }
-
-    private boolean isDuplicatePrompt(String q) {
-        if (TextUtils.isEmpty(q)) return false;
-        String norm = q.trim().toLowerCase(Locale.ROOT);
-        for (int i = 0; i < trainingMeta.length(); i++) {
-            JSONObject obj = trainingMeta.optJSONObject(i);
-            if (obj != null && norm.equals(obj.optString("prompt", "").trim().toLowerCase(Locale.ROOT))) {
+    private static boolean looksLikeDynamicList(ViewGroup vg) {
+        if (vg instanceof LinearLayout && ((LinearLayout) vg).getOrientation() == LinearLayout.VERTICAL) {
+            if (vg.getChildCount() >= 1 && vg.getChildAt(0) instanceof TextView) {
                 return true;
             }
         }
         return false;
     }
 
-    private void commitTrainingPair(String q, String r, String tag, int rating) {
-        adminClient.addTrainingSample(activeProfile, q, r);
-        AdminConfigClient.Config cfg = currentConfig != null
-                ? currentConfig
-                : new AdminConfigClient.Config("", ttsEnabled, activeProfile, "", "", adminClient.getTrainingSamples());
-        adminClient.saveLocalConfig(this, cfg);
+    public static void syncBubbleColors(ViewGroup chatContainer) {
+        if (chatContainer == null) return;
+        int[] palette = PALETTES[activePaletteIndex];
+        int strokeColor = applyTimeOfDayTint(palette[0]);
+        int userBg = blendColors(0xFF1A1105, palette[3], 0.20f);
+        int botBg = blendColors(0xFF120B03, palette[4], 0.28f);
 
-        try {
-            JSONObject meta = new JSONObject();
-            meta.put("profile", activeProfile);
-            meta.put("tag", tag);
-            meta.put("rating", rating);
-            meta.put("prompt", q);
-            meta.put("response", r);
-            meta.put("ts", System.currentTimeMillis());
-            trainingMeta.put(meta);
-            saveTrainingMeta();
-        } catch (Exception ignored) {
+        for (int i = 0; i < chatContainer.getChildCount(); i++) {
+            View child = chatContainer.getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            TextView tv = (TextView) child;
+            Drawable bg = tv.getBackground();
+            if (bg instanceof GradientDrawable) {
+                GradientDrawable gd = (GradientDrawable) bg.mutate();
+                String txt = tv.getText() != null ? tv.getText().toString() : "";
+                gd.setColor(txt.startsWith("You:") ? userBg : botBg);
+                gd.setStroke(2, strokeColor);
+            }
+            tv.setTextColor(0xFFFFF3B0);
         }
-        Toast.makeText(this, "Sample saved [" + tag + " | " + rating + "/5]", Toast.LENGTH_SHORT).show();
     }
 
-    private void showTrainingStatsDialog() {
-        Map<String, Integer> tagCounts = new HashMap<>();
-        int sumRating = 0;
-        int ratedCount = 0;
-        for (int i = 0; i < trainingMeta.length(); i++) {
-            JSONObject obj = trainingMeta.optJSONObject(i);
-            if (obj == null) continue;
-            String tag = obj.optString("tag", "general");
-            tagCounts.put(tag, tagCounts.getOrDefault(tag, 0) + 1);
-            sumRating += obj.optInt("rating", 5);
-            ratedCount++;
-        }
-        float avg = ratedCount == 0 ? 0f : (sumRating / (float) ratedCount);
-        StringBuilder sb = new StringBuilder();
-        sb.append("Profile: ").append(activeProfile)
-                .append("\nTotal Samples: ").append(adminClient.getTrainingSamples().size())
-                .append("\nAvg Rating: ").append(String.format(Locale.US, "%.1f / 5.0", avg))
-                .append("\nTags:");
-        if (tagCounts.isEmpty()) {
-            sb.append(" none");
-        } else {
-            for (Map.Entry<String, Integer> e : tagCounts.entrySet()) {
-                sb.append("\n  - ").append(e.getKey()).append(": ").append(e.getValue());
+    private static void syncBubblesRecursive(ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) child;
+                if (vg.getChildCount() > 0 && vg.getChildAt(0) instanceof TextView) {
+                    syncBubbleColors(vg);
+                }
+                syncBubblesRecursive(vg);
             }
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Training Stats")
-                .setMessage(sb.toString())
-                .setPositiveButton("Export Filtered", (d, w) -> showExportFilteredDialog())
-                .setNegativeButton("Close", null)
-                .show();
     }
 
-    private void showExportFilteredDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(18), dp(12), dp(18), dp(6));
-
-        EditText tagInput = new EditText(this);
-        tagInput.setHint("Tag filter (leave empty for all)");
-        box.addView(tagInput);
-
-        EditText minRatingInput = new EditText(this);
-        minRatingInput.setHint("Min rating 1-5 (default 1)");
-        minRatingInput.setText("1");
-        box.addView(minRatingInput);
-
-        new AlertDialog.Builder(this)
-                .setTitle("Export Filtered JSONL")
-                .setView(box)
-                .setPositiveButton("Export", (d, w) -> {
-                    String tagFilter = tagInput.getText().toString().trim().toLowerCase(Locale.ROOT);
-                    int minRating = 1;
-                    try {
-                        minRating = Math.max(1, Math.min(5, Integer.parseInt(minRatingInput.getText().toString().trim())));
-                    } catch (Exception ignored) {
-                    }
-                    exportFilteredJsonl(tagFilter, minRating);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+    private static void syncComposerDock(View rootView) {
+        if (!(rootView instanceof ViewGroup)) return;
+        int[] palette = PALETTES[activePaletteIndex];
+        int borderCol = applyTimeOfDayTint(palette[0]);
+        int dockBg = blendColors(0xFF160E04, palette[4], 0.30f);
+        tintComposerViews((ViewGroup) rootView, dockBg, borderCol, palette[2]);
     }
 
-    private void exportFilteredJsonl(String tagFilter, int minRating) {
-        StringBuilder out = new StringBuilder();
-        int count = 0;
-        for (int i = 0; i < trainingMeta.length(); i++) {
-            JSONObject obj = trainingMeta.optJSONObject(i);
-            if (obj == null) continue;
-            String tag = obj.optString("tag", "general").toLowerCase(Locale.ROOT);
-            int rating = obj.optInt("rating", 5);
-            if (!TextUtils.isEmpty(tagFilter) && !tag.contains(tagFilter)) continue;
-            if (rating < minRating) continue;
-
-            JSONObject row = new JSONObject();
-            try {
-                row.put("profile", obj.optString("profile", activeProfile));
-                row.put("tag", obj.optString("tag", "general"));
-                row.put("rating", rating);
-                row.put("prompt", obj.optString("prompt", ""));
-                row.put("response", obj.optString("response", ""));
-                out.append(row.toString()).append("\n");
-                count++;
-            } catch (Exception ignored) {
+    private static void tintComposerViews(ViewGroup group, int dockBg, int borderCol, int accentText) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof EditText) {
+                EditText et = (EditText) child;
+                et.setTextColor(0xFFFFF8E1);
+                et.setHintTextColor(blendColors(0xFFD4AF37, accentText, 0.35f));
+            } else if (child instanceof Button) {
+                Button btn = (Button) child;
+                Drawable bg = btn.getBackground();
+                if (bg instanceof GradientDrawable) {
+                    GradientDrawable gd = (GradientDrawable) bg.mutate();
+                    gd.setStroke(2, borderCol);
+                }
+            } else if (child instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) child;
+                Drawable bg = vg.getBackground();
+                if (bg instanceof GradientDrawable && vg.getChildCount() >= 3) {
+                    GradientDrawable gd = (GradientDrawable) bg.mutate();
+                    gd.setColor(dockBg);
+                    gd.setStroke(3, borderCol);
+                }
+                tintComposerViews(vg, dockBg, borderCol, accentText);
             }
         }
-        if (count == 0) {
-            Toast.makeText(this, "Filter ke mutabiq koi sample nahi mila", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            File dir = new File(getExternalFilesDir(null), "datasets");
-            if (!dir.exists() && !dir.mkdirs()) dir = getFilesDir();
-            String suffix = TextUtils.isEmpty(tagFilter) ? "rated" : tagFilter;
-            File outFile = new File(dir, "training_" + activeProfile + "_" + suffix + ".jsonl");
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(out.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void enableGestureControls(Context context, View rootView) {
+        Object existing = rootView.getTag(TAG_GESTURE_KEY);
+        if (existing != null) return;
+        rootView.setTag(TAG_GESTURE_KEY, Boolean.TRUE);
+
+        final long[] tapTimes = new long[3];
+        final int[] tapCount = new int[]{0};
+
+        GestureDetector detector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                nextPalette(rootView);
+                return true;
             }
-            Toast.makeText(this, "Exported " + count + " rows: " + outFile.getName(), Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(this, "Export error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
+        });
 
-    private void showJsonlPreviewDialog() {
-        String jsonl = adminClient.exportJsonl(adminClient.getTrainingSamples());
-        String preview = TextUtils.isEmpty(jsonl) ? "Koi sample nahi hai." : jsonl;
-        new AlertDialog.Builder(this)
-                .setTitle("JSONL Preview (" + adminClient.getTrainingSamples().size() + ")")
-                .setMessage(preview)
-                .setPositiveButton("Export JSONL", (d, w) -> exportJsonlFlow())
-                .setNeutralButton("Clear Meta", (d, w) -> {
-                    while (trainingMeta.length() > 0) trainingMeta.remove(0);
-                    saveTrainingMeta();
-                    Toast.makeText(this, "Training metadata cleared", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
+        rootView.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                long now = SystemClock.uptimeMillis();
+                if (tapCount[0] == 0 || now - tapTimes[tapCount[0] - 1] > 450L) {
+                    tapCount[0] = 0;
+                }
+                tapTimes[tapCount[0]++] = now;
+                if (tapCount[0] == 3) {
+                    tapCount[0] = 0;
+                    SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                    boolean nextCycle = !prefs.getBoolean(KEY_AUTO_CYCLE, true);
+                    setAutoCycleEnabled(rootView, nextCycle);
+                }
 
-    private void exportJsonlFlow() {
-        String jsonl = adminClient.exportJsonl(adminClient.getTrainingSamples());
-        if (jsonl.isEmpty()) {
-            Toast.makeText(this, "Koi sample nahi hai", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            File dir = new File(getExternalFilesDir(null), "datasets");
-            if (!dir.exists() && !dir.mkdirs()) dir = getFilesDir();
-            File outFile = new File(dir, "training_" + activeProfile + ".jsonl");
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(jsonl.getBytes(StandardCharsets.UTF_8));
-            }
-            Toast.makeText(this, "Exported: " + outFile.getName(), Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(this, "Export error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void exportChatTxtFlow() {
-        if (chatHistory.isEmpty()) {
-            Toast.makeText(this, "Chat empty hai", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            File dir = new File(getExternalFilesDir(null), "chats");
-            if (!dir.exists() && !dir.mkdirs()) dir = getFilesDir();
-            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-            File outFile = new File(dir, "musa_chat_" + stamp + ".txt");
-            String content = TextUtils.join("\n\n", chatHistory);
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(content.getBytes(StandardCharsets.UTF_8));
-            }
-            Toast.makeText(this, "Saved: " + outFile.getName(), Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(this, "Save error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void showBookmarksDialog() {
-        String msg = bookmarks.isEmpty() ? "Koi bookmark nahi hai." : TextUtils.join("\n\n---\n\n", bookmarks);
-        new AlertDialog.Builder(this)
-                .setTitle("Bookmarks (" + bookmarks.size() + ")")
-                .setMessage(msg)
-                .setPositiveButton("Share All", (d, w) -> {
-                    if (!bookmarks.isEmpty()) shareText(TextUtils.join("\n\n---\n\n", bookmarks));
-                })
-                .setNeutralButton("Clear", (d, w) -> {
-                    bookmarks.clear();
-                    Toast.makeText(this, "Bookmarks cleared", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void showScratchpadDialog() {
-        EditText input = new EditText(this);
-        input.setHint("Notes, snippets, reminders...");
-        input.setText(scratchpad);
-        input.setMinLines(5);
-        new AlertDialog.Builder(this)
-                .setTitle("Scratchpad")
-                .setView(input)
-                .setPositiveButton("Save", (d, w) -> {
-                    scratchpad = input.getText().toString();
-                    getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit().putString(KEY_SCRATCHPAD, scratchpad).apply();
-                    Toast.makeText(this, "Scratchpad saved", Toast.LENGTH_SHORT).show();
-                })
-                .setNeutralButton("Send to Prompt", (d, w) -> {
-                    String s = input.getText().toString().trim();
-                    if (!TextUtils.isEmpty(s)) {
-                        promptInput.setText(s);
-                        promptInput.setSelection(s.length());
-                    }
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void showLanguageModeDialog() {
-        String[] langs = {"Auto (جیسے بولیں ویسے جواب)", "Urdu (صرف اردو)", "English (English only)"};
-        new AlertDialog.Builder(this)
-                .setTitle("Reply Language")
-                .setItems(langs, (d, which) -> {
-                    if (which == 0) replyLanguageHint = "Auto";
-                    else if (which == 1) replyLanguageHint = "Urdu";
-                    else replyLanguageHint = "English";
-                    getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit().putString(KEY_REPLY_LANG_HINT, replyLanguageHint).apply();
-                    Toast.makeText(this, "Language: " + replyLanguageHint, Toast.LENGTH_SHORT).show();
-                })
-                .show();
-    }
-
-    private void showVoiceCharacterDialog() {
-        String[] personas = {
-                "Normal (متوازن آواز)",
-                "Girl (لڑکی کی آواز)",
-                "Boy (لڑکے کی آواز)",
-                "Elder / Old (بزرگ / بوڑھے کی آواز)"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Voice Character")
-                .setItems(personas, (d, which) -> {
-                    if (which == 0) {
-                        voicePersona = "normal";
-                        ttsPitch = 1.0f;
-                        ttsRate = 1.0f;
-                    } else if (which == 1) {
-                        voicePersona = "girl";
-                        ttsPitch = 1.30f;
-                        ttsRate = 1.03f;
-                    } else if (which == 2) {
-                        voicePersona = "boy";
-                        ttsPitch = 0.90f;
-                        ttsRate = 1.02f;
-                    } else {
-                        voicePersona = "elder";
-                        ttsPitch = 0.72f;
-                        ttsRate = 0.82f;
-                    }
-                    applyVoicePersonaToTts();
-                    getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putString(KEY_VOICE_PERSONA, voicePersona)
-                            .putFloat(KEY_TTS_PITCH, ttsPitch)
-                            .putFloat(KEY_TTS_RATE, ttsRate)
-                            .apply();
-                    speakTextForLocale("Assalam o Alaikum, ab main " + voicePersona + " voice mein bol raha hoon.", new Locale("ur", "PK"));
-                })
-                .show();
-    }
-
-    private void applyVoicePersonaToTts() {
-        if (tts == null || !ttsReady) return;
-        tts.setPitch(ttsPitch);
-        tts.setSpeechRate(ttsRate);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            Set<Voice> voices = tts.getVoices();
-            if (voices != null && !voices.isEmpty()) {
-                Voice best = null;
-                for (Voice v : voices) {
-                    if (v.getLocale() == null) continue;
-                    String lang = v.getLocale().getLanguage().toLowerCase(Locale.ROOT);
-                    if (!lang.equals("en") && !lang.equals("ur")) continue;
-                    String name = v.getName().toLowerCase(Locale.ROOT);
-                    if ("girl".equals(voicePersona) && (name.contains("female") || name.contains("f0") || name.contains("sfg") || name.contains("ena"))) {
-                        best = v;
-                        break;
-                    } else if ("boy".equals(voicePersona) && (name.contains("male") || name.contains("m0") || name.contains("bdl") || name.contains("rms"))) {
-                        best = v;
-                        break;
-                    } else if ("elder".equals(voicePersona) && (name.contains("male") || name.contains("old") || name.contains("deep"))) {
-                        best = v;
-                        break;
+                if (rootView instanceof ViewGroup) {
+                    View sparks = ((ViewGroup) rootView).findViewWithTag(TAG_SPARKS);
+                    if (sparks instanceof TouchSparkOverlayView) {
+                        ((TouchSparkOverlayView) sparks).spawnSpark(event.getX(), event.getY());
                     }
                 }
-                if (best != null) {
-                    tts.setVoice(best);
-                }
             }
-        }
-    }
-
-    private void showVoiceTuningDialog() {
-        String[] presets = {
-                "Normal (1.0x)",
-                "Fast (1.25x)",
-                "Calm / Slow (0.85x)",
-                "Clear High Pitch (1.15x)"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Voice Tuning")
-                .setItems(presets, (d, which) -> {
-                    if (which == 0) { ttsRate = 1.0f; ttsPitch = 1.0f; }
-                    else if (which == 1) { ttsRate = 1.25f; ttsPitch = 1.0f; }
-                    else if (which == 2) { ttsRate = 0.85f; ttsPitch = 0.95f; }
-                    else { ttsRate = 1.05f; ttsPitch = 1.15f; }
-                    if (tts != null) {
-                        tts.setSpeechRate(ttsRate);
-                        tts.setPitch(ttsPitch);
-                    }
-                    getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putFloat(KEY_TTS_RATE, ttsRate)
-                            .putFloat(KEY_TTS_PITCH, ttsPitch)
-                            .apply();
-                    Toast.makeText(this, "Voice updated: " + presets[which], Toast.LENGTH_SHORT).show();
-                })
-                .show();
-    }
-
-    private void showSearchChatDialog() {
-        EditText input = new EditText(this);
-        input.setHint("Search keyword...");
-        new AlertDialog.Builder(this)
-                .setTitle("Search in Chat")
-                .setView(input)
-                .setPositiveButton("Find", (d, w) -> {
-                    String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
-                    if (q.isEmpty()) return;
-                    List<String> hits = new ArrayList<>();
-                    for (String line : chatHistory) {
-                        if (line.toLowerCase(Locale.ROOT).contains(q)) hits.add(line);
-                    }
-                    String msg = hits.isEmpty() ? "Koi match nahi mila." : TextUtils.join("\n\n---\n\n", hits);
-                    new AlertDialog.Builder(this)
-                            .setTitle("Matches (" + hits.size() + ")")
-                            .setMessage(msg)
-                            .setPositiveButton("OK", null)
-                            .show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void showSystemPromptDialog() {
-        EditText input = new EditText(this);
-        input.setHint("e.g. Reply concisely in Urdu / Roman Urdu");
-        input.setText(systemPrompt);
-        new AlertDialog.Builder(this)
-                .setTitle("System Prompt")
-                .setView(input)
-                .setPositiveButton("Save", (d, w) -> {
-                    systemPrompt = input.getText().toString().trim();
-                    getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit().putString(KEY_SYSTEM_PROMPT, systemPrompt).apply();
-                    Toast.makeText(this, "System prompt updated", Toast.LENGTH_SHORT).show();
-                })
-                .setNeutralButton("Clear", (d, w) -> {
-                    systemPrompt = "";
-                    getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit().remove(KEY_SYSTEM_PROMPT).apply();
-                    Toast.makeText(this, "System prompt cleared", Toast.LENGTH_SHORT).show();
-                })
-                .show();
-    }
-
-    private void showQuickPromptsDialog() {
-        String[] presets = {
-                "Summarize this in short Urdu",
-                "Explain clearly with practical steps",
-                "Review code and find bugs",
-                "Translate to natural Roman Urdu",
-                "Give 3 practical options"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Quick Prompts")
-                .setItems(presets, (d, which) -> {
-                    promptInput.setText(presets[which]);
-                    promptInput.setSelection(presets[which].length());
-                })
-                .show();
-    }
-
-    private void showSessionStatsDialog() {
-        SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-        String proxy = prefs.getString(TopBarSettingsHelper.KEY_PROXY_URL, "");
-        String info = "Profile: " + activeProfile
-                + "\nMode: " + activeMode
-                + "\nLanguage: " + replyLanguageHint
-                + "\nVoice Persona: " + voicePersona
-                + "\nTTS: " + (ttsEnabled ? "ON" : "OFF") + " (" + ttsRate + "x, pitch " + ttsPitch + ")"
-                + "\nMessages: " + chatHistory.size()
-                + "\nBookmarks: " + bookmarks.size()
-                + "\nSamples: " + adminClient.getTrainingSamples().size()
-                + "\nProxy: " + (TextUtils.isEmpty(proxy) ? "Direct/Default" : proxy)
-                + "\nSystem Prompt: " + (TextUtils.isEmpty(systemPrompt) ? "None" : "Active");
-        new AlertDialog.Builder(this)
-                .setTitle("Session Info")
-                .setMessage(info)
-                .setPositiveButton("Regenerate Last", (d, w) -> regenerateLastReply())
-                .setNeutralButton("Share Chat", (d, w) -> shareText(TextUtils.join("\n\n", chatHistory)))
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void startServiceFlow() {
-        startService(new Intent(this, ScreenHelperService.class));
-        Toast.makeText(this, "ScreenHelperService started", Toast.LENGTH_SHORT).show();
-        speakTextForLocale("ScreenHelperService started", Locale.US);
-    }
-
-    private void initTts() {
-        tts = new TextToSpeech(this, status -> {
-            if (status == TextToSpeech.SUCCESS) {
-                int res = tts.setLanguage(new Locale("ur", "PK"));
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale.getDefault());
-                }
-                ttsReady = true;
-                applyVoicePersonaToTts();
-            }
+            detector.onTouchEvent(event);
+            return false;
         });
     }
 
-    private void speakTextForLocale(String text, Locale locale) {
-        if (!ttsEnabled || !ttsReady || tts == null || TextUtils.isEmpty(text)) return;
-        Locale target = locale != null ? locale : new Locale("ur", "PK");
-        int res = tts.setLanguage(target);
-        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            if ("ur".equalsIgnoreCase(target.getLanguage())) {
-                int fallback = tts.setLanguage(new Locale("hi", "IN"));
-                if (fallback == TextToSpeech.LANG_MISSING_DATA || fallback == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale.getDefault());
+    private static void showPaletteToast(View rootView) {
+        if (rootView == null || rootView.getContext() == null) return;
+        Toast.makeText(
+                rootView.getContext(),
+                "Theme: " + getActivePaletteName(),
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    private static void ensurePaletteLoaded(Context context) {
+        if (paletteLoaded || context == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int saved = prefs.getInt(KEY_PALETTE_INDEX, 0);
+        if (saved >= 0 && saved < PALETTES.length) {
+            activePaletteIndex = saved;
+        }
+        paletteLoaded = true;
+    }
+
+    private static void savePaletteIndex(Context context, int index) {
+        if (context == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putInt(KEY_PALETTE_INDEX, index).apply();
+    }
+
+    private static void animateBackground(View rootView, int paletteIdx) {
+        ValueAnimator existing = BG_ANIMATORS.remove(rootView);
+        if (existing != null) existing.cancel();
+
+        int[] p = PALETTES[paletteIdx];
+        int darkBase = applyTimeOfDayTint(0xFF0B0702);
+        int midLow = blendColors(darkBase, p[4], 0.55f);
+        int midHigh = blendColors(darkBase, p[1], 0.42f);
+
+        GradientDrawable bgGrad = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{darkBase, midLow, 0xFF120B03}
+        );
+        rootView.setBackground(bgGrad);
+
+        ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(2800L);
+        anim.setRepeatCount(ValueAnimator.INFINITE);
+        anim.setRepeatMode(ValueAnimator.REVERSE);
+        anim.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            float hueDrift = (float) (Math.sin(f * Math.PI) * 14.0);
+            int animatedMid = blendColors(midLow, shiftHue(midHigh, hueDrift), f);
+            bgGrad.setColors(new int[]{darkBase, animatedMid, 0xFF1A1105});
+        });
+        BG_ANIMATORS.put(rootView, anim);
+        anim.start();
+    }
+
+    private static void attachShimmerSweep(Context context, View rootView) {
+        if (!(rootView instanceof ViewGroup)) return;
+        ViewGroup vg = (ViewGroup) rootView;
+        View existing = vg.findViewWithTag(TAG_SHIMMER);
+        if (existing instanceof ShimmerSweepView) {
+            ((ShimmerSweepView) existing).setAccentColor(PALETTES[activePaletteIndex][0]);
+            return;
+        }
+
+        ShimmerSweepView shimmer = new ShimmerSweepView(context);
+        shimmer.setTag(TAG_SHIMMER);
+        shimmer.setClickable(false);
+        shimmer.setFocusable(false);
+        shimmer.setAccentColor(PALETTES[activePaletteIndex][0]);
+
+        ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        );
+        vg.addView(shimmer, 0, lp);
+    }
+
+    private static void attachTouchSparks(Context context, View rootView) {
+        if (!(rootView instanceof ViewGroup)) return;
+        ViewGroup vg = (ViewGroup) rootView;
+        View existing = vg.findViewWithTag(TAG_SPARKS);
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(KEY_SPARKS_ENABLED, true);
+
+        if (existing instanceof TouchSparkOverlayView) {
+            TouchSparkOverlayView view = (TouchSparkOverlayView) existing;
+            view.setAccentColor(PALETTES[activePaletteIndex][0]);
+            view.setEnabledSparks(enabled);
+            view.bringToFront();
+            return;
+        }
+
+        TouchSparkOverlayView sparks = new TouchSparkOverlayView(context);
+        sparks.setTag(TAG_SPARKS);
+        sparks.setClickable(false);
+        sparks.setFocusable(false);
+        sparks.setAccentColor(PALETTES[activePaletteIndex][0]);
+        sparks.setEnabledSparks(enabled);
+
+        ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        );
+        vg.addView(sparks, lp);
+        sparks.bringToFront();
+    }
+
+    private static void applyPillBlink(View rootView, int paletteIdx) {
+        View pill = findMusaPillContainer(rootView);
+        if (pill == null) return;
+
+        ValueAnimator oldStroke = PILL_STROKE_ANIMATORS.remove(pill);
+        if (oldStroke != null) oldStroke.cancel();
+        ObjectAnimator oldPulse = PILL_PULSE_ANIMATORS.remove(pill);
+        if (oldPulse != null) oldPulse.cancel();
+
+        final int[] colors = PALETTES[paletteIdx];
+
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setShape(GradientDrawable.RECTANGLE);
+        pillBg.setCornerRadius(999f);
+        pillBg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+        pillBg.setColors(new int[]{
+                blendColors(0xFF1A1105, colors[4], 0.35f),
+                blendColors(0xFF3B2408, colors[3], 0.30f),
+                blendColors(0xFF1A1105, colors[4], 0.35f)
+        });
+        pillBg.setStroke(6, colors[0]);
+        pill.setBackground(pillBg);
+
+        if (pill instanceof ViewGroup) {
+            tintChildren((ViewGroup) pill, colors);
+        }
+
+        ValueAnimator strokeAnim = ValueAnimator.ofFloat(0f, colors.length - 1);
+        strokeAnim.setDuration(2000L);
+        strokeAnim.setRepeatCount(ValueAnimator.INFINITE);
+        strokeAnim.setRepeatMode(ValueAnimator.RESTART);
+        strokeAnim.setInterpolator(new LinearInterpolator());
+        strokeAnim.addUpdateListener(anim -> {
+            float pos = (float) anim.getAnimatedValue();
+            int i1 = (int) Math.floor(pos) % colors.length;
+            int i2 = (i1 + 1) % colors.length;
+            float frac = pos - (float) Math.floor(pos);
+            pillBg.setStroke(6, blendColors(colors[i1], colors[i2], frac));
+        });
+        PILL_STROKE_ANIMATORS.put(pill, strokeAnim);
+        strokeAnim.start();
+
+        ObjectAnimator pulse = ObjectAnimator.ofPropertyValuesHolder(
+                pill,
+                PropertyValuesHolder.ofFloat(View.ALPHA, 1.0f, 0.78f, 1.0f),
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1.0f, 1.02f, 1.0f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.0f, 1.02f, 1.0f)
+        );
+        pulse.setDuration(1150L);
+        pulse.setRepeatCount(ValueAnimator.INFINITE);
+        pulse.setRepeatMode(ValueAnimator.REVERSE);
+        PILL_PULSE_ANIMATORS.put(pill, pulse);
+        pulse.start();
+    }
+
+    private static View findMusaPillContainer(View v) {
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View child = vg.getChildAt(i);
+                if (child instanceof TextView) {
+                    CharSequence t = ((TextView) child).getText();
+                    if (t != null && (t.toString().contains("App Musa")
+                            || t.toString().contains("Voice & AI Room")
+                            || t.toString().contains("موسی"))) {
+                        return vg;
+                    }
                 }
-            } else {
-                tts.setLanguage(Locale.getDefault());
+            }
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View found = findMusaPillContainer(vg.getChildAt(i));
+                if (found != null) return found;
             }
         }
-        applyVoicePersonaToTts();
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "vlog_ai_reply");
+        return null;
     }
 
-    private void requestBasicPermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PERM);
+    private static void tintChildren(ViewGroup group, int[] colors) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof TextView) {
+                TextView tv = (TextView) child;
+                String txt = tv.getText() != null ? tv.getText().toString() : "";
+                if (txt.contains("Voice & AI Room")) {
+                    tv.setTextColor(colors[3]);
+                } else {
+                    tv.setTextColor(colors[2]);
+                    tv.setShadowLayer(14f, 0f, 0f, colors[1]);
+                }
+            } else if (child instanceof ViewGroup) {
+                tintChildren((ViewGroup) child, colors);
             }
         }
     }
 
-    @Override
-    public void onMenuClicked() {
-        TopBarSettingsHelper.showSettingsSheet(this, this);
+    private static void attachOrbitBorder(Context context, View rootView) {
+        if (!(rootView instanceof ViewGroup)) return;
+        ViewGroup vg = (ViewGroup) rootView;
+        View existing = vg.findViewWithTag(TAG_OVERLAY);
+        if (existing != null) {
+            existing.bringToFront();
+            return;
+        }
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean autoCycle = prefs.getBoolean(KEY_AUTO_CYCLE, true);
+
+        OrbitBorderOverlayView overlay = new OrbitBorderOverlayView(context);
+        overlay.setTag(TAG_OVERLAY);
+        overlay.setClickable(false);
+        overlay.setFocusable(false);
+        overlay.setPaletteIndex(activePaletteIndex);
+        overlay.setAutoCycleEnabled(autoCycle);
+
+        ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        );
+        vg.addView(overlay, lp);
+        overlay.bringToFront();
     }
 
-    @Override
-    public void onNewChatClicked() {
-        chatMessages.removeAllViews();
-        chatHistory.clear();
-        clearAttachment();
-        lastRawPrompt = "";
-        lastPrompt = "";
-        lastReply = "";
-        if (tts != null) tts.stop();
-        addBubble("Musa", "New chat started.", false);
-    }
+    private static final class TouchSparkOverlayView extends View {
+        private static final class Spark {
+            final float x;
+            final float y;
+            final long bornMs;
+            Spark(float x, float y, long bornMs) {
+                this.x = x;
+                this.y = y;
+                this.bornMs = bornMs;
+            }
+        }
 
-    @Override
-    public void onModeChanged(String mode) {
-        activeMode = mode;
-        Toast.makeText(this, "Mode: " + mode, Toast.LENGTH_SHORT).show();
-    }
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final List<Spark> sparks = new ArrayList<>();
+        private int accentColor = 0xFFFFD54F;
+        private boolean enabledSparks = true;
+        private boolean paused = false;
+        private boolean attached = false;
 
-    @Override
-    public void onSettingsSaved() {
-        SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-        ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, ttsEnabled);
-        rebuildGeminiClientFromPrefs(currentConfig != null ? currentConfig.proxyUrl : null);
-        Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show();
-    }
+        TouchSparkOverlayView(Context context) {
+            super(context);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4f);
+        }
 
-    @Override
-    public void onOpenSection(String sectionKey) {
-        if ("library".equals(sectionKey)) {
-            String[] items = {
-                    "Save Sample (Tag & Rating)",
-                    "Quick Pair Last Turn",
-                    "Training Stats",
-                    "Export Filtered JSONL",
-                    "Preview JSONL",
-                    "Export JSONL",
-                    "Export Chat TXT",
-                    "Bookmarks",
-                    "Scratchpad"
-            };
-            new AlertDialog.Builder(this)
-                    .setTitle("Training & Library")
-                    .setItems(items, (d, which) -> {
-                        if (which == 0) showSaveSampleDialog();
-                        else if (which == 1) persistTrainingPair(lastPrompt, lastReply, "quick_pair", 5, true);
-                        else if (which == 2) showTrainingStatsDialog();
-                        else if (which == 3) showExportFilteredDialog();
-                        else if (which == 4) showJsonlPreviewDialog();
-                        else if (which == 5) exportJsonlFlow();
-                        else if (which == 6) exportChatTxtFlow();
-                        else if (which == 7) showBookmarksDialog();
-                        else showScratchpadDialog();
-                    })
-                    .show();
-        } else if ("audit_log".equals(sectionKey)) {
-            String[] items = {"Search Chat", "Quick Prompts", "Regenerate Last", "Sync Admin", "ScreenHelper"};
-            new AlertDialog.Builder(this)
-                    .setTitle("Sync & Extras")
-                    .setItems(items, (d, which) -> {
-                        if (which == 0) showSearchChatDialog();
-                        else if (which == 1) showQuickPromptsDialog();
-                        else if (which == 2) regenerateLastReply();
-                        else if (which == 3) syncAdminFlow();
-                        else startServiceFlow();
-                    })
-                    .show();
-        } else {
-            String[] items = {
-                    "Reply Language (Auto/Urdu/EN)",
-                    "Voice Character (Girl/Boy/Elder)",
-                    "System Prompt",
-                    "Voice Tuning",
-                    "Session Info",
-                    "Share Chat"
-            };
-            new AlertDialog.Builder(this)
-                    .setTitle("Profile & Voice")
-                    .setItems(items, (d, which) -> {
-                        if (which == 0) showLanguageModeDialog();
-                        else if (which == 1) showVoiceCharacterDialog();
-                        else if (which == 2) showSystemPromptDialog();
-                        else if (which == 3) showVoiceTuningDialog();
-                        else if (which == 4) showSessionStatsDialog();
-                        else shareText(TextUtils.join("\n\n", chatHistory));
-                    })
-                    .show();
+        void setAccentColor(int color) {
+            this.accentColor = color;
+        }
+
+        void setEnabledSparks(boolean enabled) {
+            this.enabledSparks = enabled;
+            if (!enabled) sparks.clear();
+            postInvalidateOnAnimation();
+        }
+
+        void setAnimationPaused(boolean paused) {
+            this.paused = paused;
+            if (!paused && attached) postInvalidateOnAnimation();
+        }
+
+        void spawnSpark(float x, float y) {
+            if (!enabledSparks || paused) return;
+            sparks.add(new Spark(x, y, SystemClock.uptimeMillis()));
+            postInvalidateOnAnimation();
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            attached = true;
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            attached = false;
+            sparks.clear();
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (!enabledSparks || sparks.isEmpty()) return;
+
+            long now = SystemClock.uptimeMillis();
+            boolean active = false;
+            Iterator<Spark> it = sparks.iterator();
+            while (it.hasNext()) {
+                Spark s = it.next();
+                float t = (now - s.bornMs) / 550f;
+                if (t >= 1f) {
+                    it.remove();
+                    continue;
+                }
+                active = true;
+                float radius = 16f + t * 88f;
+                int alpha = (int) ((1f - t) * 165f);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(4f * (1f - t * 0.6f));
+                paint.setColor(Color.argb(alpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)));
+                canvas.drawCircle(s.x, s.y, radius, paint);
+
+                RadialGradient glow = new RadialGradient(
+                        s.x, s.y, Math.max(8f, radius * 0.5f),
+                        Color.argb((int) (alpha * 0.45f), Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+                        0x00000000,
+                        Shader.TileMode.CLAMP
+                );
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(glow);
+                canvas.drawCircle(s.x, s.y, radius * 0.6f, paint);
+                paint.setShader(null);
+            }
+
+            if (active && attached && !paused) {
+                postInvalidateOnAnimation();
+            }
         }
     }
 
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    private static final class ShimmerSweepView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Matrix matrix = new Matrix();
+        private int accentColor = 0xFFFFD54F;
+        private float progress = 0f;
+        private boolean paused = false;
+        private boolean attached = false;
+
+        ShimmerSweepView(Context context) {
+            super(context);
+        }
+
+        void setAccentColor(int color) {
+            this.accentColor = color;
+            postInvalidateOnAnimation();
+        }
+
+        void setAnimationPaused(boolean paused) {
+            this.paused = paused;
+            if (!paused && attached) postInvalidateOnAnimation();
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            attached = true;
+            postInvalidateOnAnimation();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            attached = false;
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            int glow = Color.argb(36, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
+            LinearGradient grad = new LinearGradient(
+                    0f, 0f, w, h,
+                    new int[]{0x00000000, glow, 0x00000000},
+                    new float[]{0.2f, 0.5f, 0.8f},
+                    Shader.TileMode.CLAMP
+            );
+            float dx = (progress * 2f - 1f) * w * 0.65f;
+            matrix.reset();
+            matrix.setTranslate(dx, dx * 0.35f);
+            grad.setLocalMatrix(matrix);
+            paint.setShader(grad);
+            canvas.drawRect(0f, 0f, w, h, paint);
+
+            progress = (progress + 0.0035f) % 1f;
+            if (attached && !paused) postInvalidateOnAnimation();
+        }
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        if (geminiClient != null) geminiClient.shutdown();
-        if (adminClient != null) adminClient.shutdown();
-        if (tts != null) {
-            tts.stop();
-            tts.shutdown();
+    private static final class OrbitBorderOverlayView extends View {
+
+        private static final long CYCLE_INTERVAL_MS = 30_000L;
+
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cornerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path roundRectPath = new Path();
+        private final RectF rectF = new RectF();
+        private long startTimeMs = SystemClock.uptimeMillis();
+        private int currentIndex = 0;
+        private boolean autoCycle = true;
+        private float phase = 0f;
+        private boolean attached = false;
+        private boolean paused = false;
+
+        OrbitBorderOverlayView(Context context) {
+            super(context);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeCap(Paint.Cap.ROUND);
+            borderPaint.setStrokeJoin(Paint.Join.ROUND);
+            cornerPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void setPaletteIndex(int index) {
+            currentIndex = Math.max(0, Math.min(PALETTES.length - 1, index));
+            activePaletteIndex = currentIndex;
+            startTimeMs = SystemClock.uptimeMillis();
+            postInvalidateOnAnimation();
+        }
+
+        void setAutoCycleEnabled(boolean enabled) {
+            this.autoCycle = enabled;
+            postInvalidateOnAnimation();
+        }
+
+        void setAnimationPaused(boolean paused) {
+            this.paused = paused;
+            if (!paused && attached) postInvalidateOnAnimation();
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            attached = true;
+            postInvalidateOnAnimation();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            attached = false;
+            super.onDetachedFromWindow();
+        }
+
+        private int[] getBlendedPalette(long elapsed) {
+            int i1 = currentIndex;
+            int i2 = (i1 + 1) % PALETTES.length;
+            float blend = 0f;
+
+            if (autoCycle) {
+                long slot = elapsed / CYCLE_INTERVAL_MS;
+                long intoSlot = elapsed % CYCLE_INTERVAL_MS;
+                i1 = (currentIndex + (int) slot) % PALETTES.length;
+                i2 = (i1 + 1) % PALETTES.length;
+                activePaletteIndex = i1;
+
+                long transitionStart = CYCLE_INTERVAL_MS - 2500L;
+                if (intoSlot >= transitionStart) {
+                    blend = (intoSlot - transitionStart) / 2500f;
+                }
+            }
+
+            int[] a = PALETTES[i1];
+            int[] b = PALETTES[i2];
+            int[] out = new int[a.length];
+            float hueWave = (float) (Math.sin(elapsed * 0.0012) * 8.0);
+            for (int i = 0; i < a.length; i++) {
+                int c = blendColors(a[i], b[i], blend);
+                out[i] = shiftHue(c, hueWave);
+            }
+            return out;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            long elapsed = SystemClock.uptimeMillis() - startTimeMs;
+            int[] palette = getBlendedPalette(elapsed);
+
+            double blinkWave = 0.55 + 0.45 * Math.sin(elapsed * 0.0065);
+            int alpha = (int) (135 + 120 * blinkWave);
+
+            float strokeWidth = 10f;
+            float inset = strokeWidth * 0.65f;
+            float radius = Math.min(44f, Math.min(w, h) * 0.05f);
+            rectF.set(inset, inset, w - inset, h - inset);
+            roundRectPath.reset();
+            roundRectPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+
+            SweepGradient sweep = new SweepGradient(w / 2f, h / 2f, palette, null);
+            Matrix matrix = new Matrix();
+            matrix.setRotate((phase * 360f) % 360f, w / 2f, h / 2f);
+            sweep.setLocalMatrix(matrix);
+
+            borderPaint.setShader(sweep);
+            borderPaint.setStrokeWidth(strokeWidth * 2.1f);
+            borderPaint.setAlpha((int) (alpha * 0.30f));
+            canvas.drawPath(roundRectPath, borderPaint);
+
+            borderPaint.setStrokeWidth(strokeWidth);
+            borderPaint.setAlpha(alpha);
+            canvas.drawPath(roundRectPath, borderPaint);
+
+            float cornerRadius = (float) (8f + 7f * blinkWave);
+            float[][] corners = new float[][]{
+                    {inset + 6f, inset + 6f},
+                    {w - inset - 6f, inset + 6f},
+                    {w - inset - 6f, h - inset - 6f},
+                    {inset + 6f, h - inset - 6f}
+            };
+            for (int i = 0; i < corners.length; i++) {
+                cornerPaint.setColor(palette[i % palette.length]);
+                cornerPaint.setAlpha(alpha);
+                canvas.drawCircle(corners[i][0], corners[i][1], cornerRadius, cornerPaint);
+            }
+
+            phase = (phase + 0.0045f) % 1f;
+            if (attached && !paused) postInvalidateOnAnimation();
         }
     }
 }
