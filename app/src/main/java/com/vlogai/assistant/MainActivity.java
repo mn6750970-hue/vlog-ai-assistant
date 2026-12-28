@@ -595,6 +595,15 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     @Override
+    public void onNewChatClicked() {
+        chatMessages.removeAllViews();
+        chatHistory.clear();
+        clearAttachment();
+        lastPrompt = "";
+        lastReply = "";
+    }
+
+    @Override
     public void onOpenSettingsRequested() {
         MusaGoldenOverlayHelper.showPalettePickerDialog(this);
     }
