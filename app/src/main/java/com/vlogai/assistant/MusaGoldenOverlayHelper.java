@@ -3,6 +3,8 @@ package com.vlogai.assistant;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -51,10 +53,20 @@ public final class MusaGoldenOverlayHelper {
     private static final String TAG_OVERLAY = "musa_orbit_border_overlay";
     private static final String TAG_SHIMMER = "musa_golden_shimmer_overlay";
     private static final WeakHashMap<View, ValueAnimator> BG_ANIMATORS = new WeakHashMap<>();
+    private static final WeakHashMap<View, ValueAnimator> PILL_STROKE_ANIMATORS = new WeakHashMap<>();
+    private static final WeakHashMap<View, ObjectAnimator> PILL_PULSE_ANIMATORS = new WeakHashMap<>();
 
     private static int activePaletteIndex = 0;
 
     private MusaGoldenOverlayHelper() {
+    }
+
+    public static void attachToActivity(Activity activity) {
+        if (activity == null) return;
+        View root = activity.findViewById(android.R.id.content);
+        if (root != null) {
+            attachAll(activity, root);
+        }
     }
 
     public static void attachAll(Context context, View rootView) {
@@ -63,6 +75,37 @@ public final class MusaGoldenOverlayHelper {
         attachShimmerSweep(context, rootView);
         applyPillBlink(rootView, activePaletteIndex);
         attachOrbitBorder(context, rootView);
+    }
+
+    public static void detachAll(View rootView) {
+        if (rootView == null) return;
+        ValueAnimator bgAnim = BG_ANIMATORS.remove(rootView);
+        if (bgAnim != null) bgAnim.cancel();
+
+        View pill = findMusaPillContainer(rootView);
+        if (pill != null) {
+            ValueAnimator sAnim = PILL_STROKE_ANIMATORS.remove(pill);
+            if (sAnim != null) sAnim.cancel();
+            ObjectAnimator pAnim = PILL_PULSE_ANIMATORS.remove(pill);
+            if (pAnim != null) pAnim.cancel();
+        }
+
+        if (rootView instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) rootView;
+            View border = vg.findViewWithTag(TAG_OVERLAY);
+            if (border != null) vg.removeView(border);
+            View shimmer = vg.findViewWithTag(TAG_SHIMMER);
+            if (shimmer != null) vg.removeView(shimmer);
+        }
+    }
+
+    public static void showPalettePickerDialog(Activity activity) {
+        if (activity == null) return;
+        View root = activity.findViewById(android.R.id.content);
+        new AlertDialog.Builder(activity)
+                .setTitle("Musa Golden Themes")
+                .setItems(PALETTE_NAMES, (dialog, which) -> applyPaletteByIndex(root, which))
+                .show();
     }
 
     public static void setPaused(View rootView, boolean paused) {
@@ -226,6 +269,11 @@ public final class MusaGoldenOverlayHelper {
         View pill = findMusaPillContainer(rootView);
         if (pill == null) return;
 
+        ValueAnimator oldStroke = PILL_STROKE_ANIMATORS.remove(pill);
+        if (oldStroke != null) oldStroke.cancel();
+        ObjectAnimator oldPulse = PILL_PULSE_ANIMATORS.remove(pill);
+        if (oldPulse != null) oldPulse.cancel();
+
         final int[] colors = PALETTES[paletteIdx];
 
         GradientDrawable pillBg = new GradientDrawable();
@@ -256,6 +304,7 @@ public final class MusaGoldenOverlayHelper {
             float frac = pos - (float) Math.floor(pos);
             pillBg.setStroke(6, blendColors(colors[i1], colors[i2], frac));
         });
+        PILL_STROKE_ANIMATORS.put(pill, strokeAnim);
         strokeAnim.start();
 
         ObjectAnimator pulse = ObjectAnimator.ofPropertyValuesHolder(
@@ -267,6 +316,7 @@ public final class MusaGoldenOverlayHelper {
         pulse.setDuration(1150L);
         pulse.setRepeatCount(ValueAnimator.INFINITE);
         pulse.setRepeatMode(ValueAnimator.REVERSE);
+        PILL_PULSE_ANIMATORS.put(pill, pulse);
         pulse.start();
     }
 
