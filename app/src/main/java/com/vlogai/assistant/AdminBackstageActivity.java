@@ -207,6 +207,19 @@ public class AdminBackstageActivity extends AppCompatActivity {
         return currentConfig.trainingSamples;
     }
 
+    private void appendSampleUnique(String profile, String prompt, String response) {
+        List<AdminConfigClient.TrainingSample> clientList = adminClient.getTrainingSamples();
+        List<AdminConfigClient.TrainingSample> localList = samplesList();
+        AdminConfigClient.TrainingSample sample = new AdminConfigClient.TrainingSample(profile, prompt, response);
+
+        boolean sameRef = (clientList == localList);
+        if (!sameRef && clientList != null) {
+            clientList.add(sample);
+        }
+        localList.add(sample);
+        adminClient.saveLocalConfig(this, currentConfig);
+    }
+
     private void initTts() {
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
@@ -484,9 +497,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
             Toast.makeText(this, "محفوظ کرنے کے لیے سوال اور جواب دونوں ہونے چاہئیں", Toast.LENGTH_SHORT).show();
             return;
         }
-        adminClient.addTrainingSample(currentConfig.activeProfile, q, lastReply);
-        samplesList().add(new AdminConfigClient.TrainingSample(currentConfig.activeProfile, q, lastReply));
-        adminClient.saveLocalConfig(this, currentConfig);
+        appendSampleUnique(currentConfig.activeProfile, q, lastReply);
         updateSummary();
         appendLog("آخری Q&A ٹریننگ سیمپل میں محفوظ ہو گیا۔");
         recordAudit("AUTO-SAMPLE SAVED");
@@ -554,7 +565,8 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .setTitle("Clear Samples")
                 .setMessage("کیا آپ تمام ٹریننگ سیمپلز ختم کرنا چاہتے ہیں؟")
                 .setPositiveButton("Clear", (d, w) -> {
-                    adminClient.getTrainingSamples().clear();
+                    List<AdminConfigClient.TrainingSample> clientList = adminClient.getTrainingSamples();
+                    if (clientList != null) clientList.clear();
                     samplesList().clear();
                     adminClient.saveLocalConfig(this, currentConfig);
                     updateSummary();
@@ -574,7 +586,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
     }
 
     private void launchSpeechRecognizer() {
-        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNITION_SPEECH);
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "اردو میں بولیں...");
@@ -637,10 +649,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
                     lastReply = reply;
 
                     if (autoLogQaToDataset) {
-                        adminClient.addTrainingSample(currentConfig.activeProfile, originalPrompt, reply);
-                        samplesList().add(new AdminConfigClient.TrainingSample(
-                                currentConfig.activeProfile, originalPrompt, reply));
-                        adminClient.saveLocalConfig(AdminBackstageActivity.this, currentConfig);
+                        appendSampleUnique(currentConfig.activeProfile, originalPrompt, reply);
                     }
                     updateSummary();
 
@@ -860,10 +869,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .setPositiveButton("Add", (d, w) -> {
                     String prompt = q.getText().toString().trim();
                     String answer = a.getText().toString().trim();
-                    adminClient.addTrainingSample(currentConfig.activeProfile, prompt, answer);
-                    samplesList().add(new AdminConfigClient.TrainingSample(
-                            currentConfig.activeProfile, prompt, answer));
-                    adminClient.saveLocalConfig(this, currentConfig);
+                    appendSampleUnique(currentConfig.activeProfile, prompt, answer);
                     updateSummary();
                     appendLog("Sample added. Total: " + samplesList().size());
                 })
