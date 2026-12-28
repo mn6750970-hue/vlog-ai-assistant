@@ -578,20 +578,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     @Override
-    public void onModeChanged(String newMode) {
-        activeMode = newMode;
-    }
-
-    @Override
-    public void onTtsChanged(boolean enabled) {
-        ttsEnabled = enabled;
-        if (!enabled && tts != null) tts.stop();
-    }
-
-    @Override
-    public void onClearChatRequested() {
-        chatMessages.removeAllViews();
-        chatHistory.clear();
+    public void onMenuClicked() {
+        MusaGoldenOverlayHelper.showPalettePickerDialog(this);
     }
 
     @Override
@@ -604,19 +592,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     @Override
-    public void onOpenSettingsRequested() {
-        MusaGoldenOverlayHelper.showPalettePickerDialog(this);
-    }
-
-    @Override
-    public void onOpenSection(String section) {
-        if ("themes".equalsIgnoreCase(section) || "settings".equalsIgnoreCase(section)) {
-            MusaGoldenOverlayHelper.showPalettePickerDialog(this);
-        } else if ("models".equalsIgnoreCase(section)) {
-            Toast.makeText(this, "Active model: " + resolveActiveModelName(), Toast.LENGTH_SHORT).show();
-        } else if (!TextUtils.isEmpty(section)) {
-            Toast.makeText(this, section, Toast.LENGTH_SHORT).show();
-        }
+    public void onModeChanged(String mode) {
+        activeMode = mode;
     }
 
     @Override
@@ -626,6 +603,17 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, ttsEnabled);
         if (!ttsEnabled && tts != null) {
             tts.stop();
+        }
+    }
+
+    @Override
+    public void onOpenSection(String sectionKey) {
+        if ("themes".equalsIgnoreCase(sectionKey) || "settings".equalsIgnoreCase(sectionKey)) {
+            MusaGoldenOverlayHelper.showPalettePickerDialog(this);
+        } else if ("models".equalsIgnoreCase(sectionKey)) {
+            Toast.makeText(this, "Active model: " + resolveActiveModelName(), Toast.LENGTH_SHORT).show();
+        } else if (!TextUtils.isEmpty(sectionKey)) {
+            Toast.makeText(this, sectionKey, Toast.LENGTH_SHORT).show();
         }
     }
 
