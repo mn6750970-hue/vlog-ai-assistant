@@ -1,6 +1,5 @@
 package com.vlogai.assistant;
 
-import android.animation.ArgbEvaluator;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
@@ -132,18 +131,22 @@ public final class MusaGoldenOverlayHelper {
     }
 
     public static int blendColors(int colorA, int colorB, float ratio) {
-        float clamped = Math.max(0f, Math.min(1f, ratio));
-        return (int) ArgbEvaluator.getInstance().evaluate(clamped, colorA, colorB);
+        float t = Math.max(0f, Math.min(1f, ratio));
+        int a = Color.alpha(colorA) + Math.round((Color.alpha(colorB) - Color.alpha(colorA)) * t);
+        int r = Color.red(colorA) + Math.round((Color.red(colorB) - Color.red(colorA)) * t);
+        int g = Color.green(colorA) + Math.round((Color.green(colorB) - Color.green(colorA)) * t);
+        int b = Color.blue(colorA) + Math.round((Color.blue(colorB) - Color.blue(colorA)) * t);
+        return Color.argb(a, r, g, b);
     }
 
     public static int applyTimeOfDayTint(int baseColor) {
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         if (hour >= 6 && hour < 17) {
-            return blendColors(baseColor, 0xFFFFE082, 0.14f); // Day warmth
+            return blendColors(baseColor, 0xFFFFE082, 0.14f);
         } else if (hour >= 17 && hour < 21) {
-            return blendColors(baseColor, 0xFFFF9100, 0.22f); // Sunset amber
+            return blendColors(baseColor, 0xFFFF9100, 0.22f);
         }
-        return blendColors(baseColor, 0xFF1A237E, 0.18f); // Night depth
+        return blendColors(baseColor, 0xFF1A237E, 0.18f);
     }
 
     public static void syncBubbleColors(ViewGroup chatContainer) {
