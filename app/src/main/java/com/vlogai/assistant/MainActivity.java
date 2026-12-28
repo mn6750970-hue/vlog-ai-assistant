@@ -60,7 +60,6 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private static final String KEY_REPLY_LANG_HINT = "musa_reply_lang_hint";
     private static final String KEY_TRAINING_META = "musa_training_meta_json";
 
-    // Full-screen White + Soft Golden palette (no black)
     private static final int BG_WHITE = Color.parseColor("#FFFFFF");
     private static final int BG_GOLDEN_SOFT = Color.parseColor("#FBF5E6");
     private static final int BG_GOLDEN_CARD = Color.parseColor("#F3E3B3");
@@ -494,7 +493,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         promptInput.setText("");
         clearAttachment();
 
-        lastReply = "Musa (" + activeMode + "): Received.";
+        String activeModel = GeminiModelRouter.MODEL_CHAIN[0];
+        lastReply = "Musa (" + activeMode + " · " + activeModel + "): Ready.";
         addBubble("Musa", lastReply, false);
         if (ttsEnabled) {
             speakTextForLocale(lastReply, detectLocaleFromText(lastReply));
@@ -569,6 +569,15 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     @Override
     public void onOpenSettingsRequested() {
         MusaGoldenOverlayHelper.showPalettePickerDialog(this);
+    }
+
+    @Override
+    public void onOpenSection(String section) {
+        if ("themes".equalsIgnoreCase(section) || "settings".equalsIgnoreCase(section)) {
+            MusaGoldenOverlayHelper.showPalettePickerDialog(this);
+        } else if (!TextUtils.isEmpty(section)) {
+            Toast.makeText(this, section, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private int dp(int value) {
