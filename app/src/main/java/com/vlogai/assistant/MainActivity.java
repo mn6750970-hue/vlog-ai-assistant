@@ -30,6 +30,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -51,14 +52,15 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private static final int REQ_CAPTURE_IMAGE = 303;
     private static final int REQ_RECORD_AUDIO = 304;
 
-    private static final String KEY_SYSTEM_PROMPT = "musa_system_prompt";
     private static final String KEY_DRAFT = "musa_draft_prompt";
-    private static final String KEY_SCRATCHPAD = "musa_scratchpad";
     private static final String KEY_TTS_RATE = "musa_tts_rate";
     private static final String KEY_TTS_PITCH = "musa_tts_pitch";
-    private static final String KEY_VOICE_PERSONA = "musa_voice_persona";
     private static final String KEY_REPLY_LANG_HINT = "musa_reply_lang_hint";
     private static final String KEY_TRAINING_META = "musa_training_meta_json";
+
+    private static final String STATE_MODE = "state_mode";
+    private static final String STATE_LAST_PROMPT = "state_last_prompt";
+    private static final String STATE_LAST_REPLY = "state_last_reply";
 
     private static final int BG_WHITE = Color.parseColor("#FFFFFF");
     private static final int BG_GOLDEN_SOFT = Color.parseColor("#FBF5E6");
@@ -81,19 +83,16 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private boolean ttsEnabled = true;
     private float ttsRate = 1.0f;
     private float ttsPitch = 1.0f;
-    private String voicePersona = "normal";
     private String replyLanguageHint = "Auto";
     private String lastSpokenLocaleTag = "ur-PK";
 
     private String activeMode = "Auto";
-    private String systemPrompt = "";
-    private String scratchpad = "";
     private String lastPrompt = "";
     private String lastReply = "";
 
     private final List<String> chatHistory = new ArrayList<>();
     private final List<String> bookmarks = new ArrayList<>();
-    private final JSONArray trainingMeta = new JSONArray();
+    private JSONArray trainingMeta = new JSONArray();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -102,13 +101,16 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
         activeMode = prefs.getString(TopBarSettingsHelper.KEY_MODE, "Auto");
         ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, true);
-        voicePersona = prefs.getString(KEY_VOICE_PERSONA, "normal");
         replyLanguageHint = prefs.getString(KEY_REPLY_LANG_HINT, "Auto");
         ttsRate = prefs.getFloat(KEY_TTS_RATE, 1.0f);
         ttsPitch = prefs.getFloat(KEY_TTS_PITCH, 1.0f);
-        systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, "");
-        scratchpad = prefs.getString(KEY_SCRATCHPAD, "");
         loadTrainingMeta(prefs);
+
+        if (savedInstanceState != null) {
+            activeMode = savedInstanceState.getString(STATE_MODE, activeMode);
+            lastPrompt = savedInstanceState.getString(STATE_LAST_PROMPT, "");
+            lastReply = savedInstanceState.getString(STATE_LAST_REPLY, "");
+        }
 
         initTts();
 
@@ -224,15 +226,29 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(STATE_MODE, activeMode);
+        outState.putString(STATE_LAST_PROMPT, lastPrompt);
+        outState.putString(STATE_LAST_REPLY, lastReply);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
-        MusaGoldenOverlayHelper.setPaused(findViewById(android.R.id.content), true);
+        View root = findViewById(android.R.id.content);
+        if (root != null) {
+            MusaGoldenOverlayHelper.setPaused(root, true);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        MusaGoldenOverlayHelper.setPaused(findViewById(android.R.id.content), false);
+        View root = findViewById(android.R.id.content);
+        if (root != null) {
+            MusaGoldenOverlayHelper.setPaused(root, false);
+        }
     }
 
     @Override
@@ -240,8 +256,12 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         if (tts != null) {
             tts.stop();
             tts.shutdown();
+            ttsReady = false;
         }
-        MusaGoldenOverlayHelper.detachAll(findViewById(android.R.id.content));
+        View root = findViewById(android.R.id.content);
+        if (root != null) {
+            MusaGoldenOverlayHelper.detachAll(root);
+        }
         super.onDestroy();
     }
 
@@ -315,11 +335,9 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private void loadTrainingMeta(SharedPreferences prefs) {
         String raw = prefs.getString(KEY_TRAINING_META, "[]");
         try {
-            JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                trainingMeta.put(arr.getJSONObject(i));
-            }
+            trainingMeta = new JSONArray(raw);
         } catch (Exception ignored) {
+            trainingMeta = new JSONArray();
         }
     }
 
@@ -347,9 +365,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         btn.setAllCaps(false);
         btn.setTextSize(12f);
         btn.setTextColor(textColor);
-        btn.setMinWidth(0);
         btn.setMinimumWidth(0);
-        btn.setMinHeight(0);
         btn.setMinimumHeight(0);
         btn.setPadding(dp(10), dp(8), dp(10), dp(8));
         GradientDrawable bg = new GradientDrawable();
@@ -485,6 +501,18 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         }
     }
 
+    private String resolveActiveModelName() {
+        try {
+            Class<?> routerClass = Class.forName("com.vlogai.assistant.GeminiModelRouter");
+            Object chainObj = routerClass.getField("MODEL_CHAIN").get(null);
+            if (chainObj instanceof String[] && ((String[]) chainObj).length > 0) {
+                return ((String[]) chainObj)[0];
+            }
+        } catch (Throwable ignored) {
+        }
+        return "gemini-3.5-flash-lite";
+    }
+
     private void sendMessageFlow() {
         String text = promptInput.getText().toString().trim();
         if (TextUtils.isEmpty(text) && attachedUri == null) return;
@@ -493,7 +521,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         promptInput.setText("");
         clearAttachment();
 
-        String activeModel = GeminiModelRouter.MODEL_CHAIN[0];
+        String activeModel = resolveActiveModelName();
         lastReply = "Musa (" + activeMode + " · " + activeModel + "): Ready.";
         addBubble("Musa", lastReply, false);
         if (ttsEnabled) {
@@ -575,8 +603,20 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     public void onOpenSection(String section) {
         if ("themes".equalsIgnoreCase(section) || "settings".equalsIgnoreCase(section)) {
             MusaGoldenOverlayHelper.showPalettePickerDialog(this);
+        } else if ("models".equalsIgnoreCase(section)) {
+            Toast.makeText(this, "Active model: " + resolveActiveModelName(), Toast.LENGTH_SHORT).show();
         } else if (!TextUtils.isEmpty(section)) {
             Toast.makeText(this, section, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onSettingsSaved() {
+        SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
+        activeMode = prefs.getString(TopBarSettingsHelper.KEY_MODE, activeMode);
+        ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, ttsEnabled);
+        if (!ttsEnabled && tts != null) {
+            tts.stop();
         }
     }
 
