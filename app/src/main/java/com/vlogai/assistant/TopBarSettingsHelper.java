@@ -63,9 +63,11 @@ public final class TopBarSettingsHelper {
 
         View brandBadge = MusaOrbitBadgeHelper.buildBrandOrbitBadge(
                 activity,
-                titleText + " · " + savedMode,
-                34
+                titleText + " · " + savedMode + " ▾",
+                "Voice & AI Room"
         );
+        brandBadge.setTag("musa_brand_badge");
+
         LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         brandLp.setMargins(dp(activity, 8), 0, dp(activity, 8), 0);
@@ -77,7 +79,8 @@ public final class TopBarSettingsHelper {
                     ? "Voice Pro"
                     : ("Voice Pro".equals(current) ? "Studio" : "Auto");
             prefs.edit().putString(KEY_MODE, nextMode).apply();
-            TextView titleTv = brandBadge.findViewWithTag("musa_brand_title");
+
+            TextView titleTv = findBrandTitleView(brandBadge);
             if (titleTv != null) {
                 titleTv.setText(titleText + " · " + nextMode + " ▾");
             }
@@ -124,6 +127,22 @@ public final class TopBarSettingsHelper {
         }
 
         return row;
+    }
+
+    private static TextView findBrandTitleView(View root) {
+        if (root == null) return null;
+        View tagged = root.findViewWithTag("musa_brand_title");
+        if (tagged instanceof TextView) {
+            return (TextView) tagged;
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView found = findBrandTitleView(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static TextView makeCircleButton(Activity activity, String label) {
