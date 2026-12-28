@@ -8,6 +8,7 @@ import android.graphics.RectF;
 import android.graphics.SweepGradient;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.animation.Animation;
@@ -23,11 +24,13 @@ public final class MusaOrbitBadgeHelper {
     }
 
     public static View buildBrandOrbitBadge(Context context, String brandText, int sizeDp) {
-        int sizePx = dp(context, sizeDp);
+        int safeSizeDp = Math.max(28, sizeDp);
+        int sizePx = dp(context, safeSizeDp);
+        String safeBrand = TextUtils.isEmpty(brandText) ? "App Musa" : brandText.trim();
 
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
+        row.setGravity(Gravity.CENTER_VERTICAL);
 
         LinearLayout stack = new LinearLayout(context);
         stack.setOrientation(LinearLayout.VERTICAL);
@@ -38,7 +41,8 @@ public final class MusaOrbitBadgeHelper {
         welcomeTop.setTextColor(Color.parseColor("#3B2504"));
         welcomeTop.setTextSize(9.5f);
         welcomeTop.setTypeface(Typeface.DEFAULT_BOLD);
-        welcomeTop.setSingleLine(true);
+        welcomeTop.setMaxLines(1);
+        welcomeTop.setEllipsize(TextUtils.TruncateAt.END);
         welcomeTop.setGravity(Gravity.CENTER);
         welcomeTop.setPadding(0, 0, 0, dp(context, 2));
         stack.addView(welcomeTop);
@@ -56,11 +60,11 @@ public final class MusaOrbitBadgeHelper {
         TextView innerLogo = new TextView(context);
         innerLogo.setText("M");
         innerLogo.setTextColor(Color.parseColor("#FFD54F"));
-        innerLogo.setTextSize(sizeDp * 0.34f);
+        innerLogo.setTextSize(safeSizeDp * 0.34f);
         innerLogo.setTypeface(Typeface.DEFAULT_BOLD);
         innerLogo.setGravity(Gravity.CENTER);
 
-        int inset = dp(context, 5);
+        int inset = Math.min(dp(context, 5), sizePx / 5);
         FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -79,13 +83,26 @@ public final class MusaOrbitBadgeHelper {
 
         TextView title = new TextView(context);
         title.setTag("musa_brand_title");
-        title.setText(brandText + " ▾");
+        title.setText(safeBrand + " ▾");
         title.setTextColor(Color.parseColor("#1E1603"));
         title.setTextSize(15f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setSingleLine(true);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
         title.setPadding(dp(context, 8), dp(context, 10), 0, 0);
         row.addView(title);
+
+        ringView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                startOrbitAnimation(v);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                v.clearAnimation();
+            }
+        });
 
         startOrbitAnimation(ringView);
         return row;
@@ -113,15 +130,19 @@ public final class MusaOrbitBadgeHelper {
 
         GoldenRingView(Context context, float strokeWidth) {
             super(context);
-            this.strokeWidth = strokeWidth;
+            this.strokeWidth = Math.max(1f, strokeWidth);
             ringPaint.setStyle(Paint.Style.STROKE);
-            ringPaint.setStrokeWidth(strokeWidth);
+            ringPaint.setStrokeWidth(this.strokeWidth);
             ringPaint.setStrokeCap(Paint.Cap.ROUND);
         }
 
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
+            if (w <= 0 || h <= 0) {
+                shaderReady = false;
+                return;
+            }
             float pad = strokeWidth / 2f + 1f;
             bounds.set(pad, pad, w - pad, h - pad);
 
