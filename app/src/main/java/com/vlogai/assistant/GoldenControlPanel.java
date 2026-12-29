@@ -79,13 +79,26 @@ public final class GoldenControlPanel {
 
         EditText keyInput = new EditText(context);
         keyInput.setHint("Gemini API Key (AIza...)");
-        keyInput.setText(resolveActiveApiKey(targetPrefs));
+        String currentKey = AdminConfigClient.getPrimaryApiKey(context);
+        if (TextUtils.isEmpty(currentKey)) {
+            currentKey = resolveActiveApiKey(targetPrefs);
+        }
+        keyInput.setText(currentKey);
         container.addView(keyInput);
 
         EditText proxyInput = new EditText(context);
         proxyInput.setHint("Proxy URL (optional)");
-        proxyInput.setText(resolveProxyUrl(targetPrefs));
+        String currentProxy = AdminConfigClient.getProxyUrl(context);
+        if (TextUtils.isEmpty(currentProxy)) {
+            currentProxy = resolveProxyUrl(targetPrefs);
+        }
+        proxyInput.setText(currentProxy);
         container.addView(proxyInput);
+
+        EditText modelInput = new EditText(context);
+        modelInput.setHint("Model (e.g. " + AdminConfigClient.DEFAULT_MODEL + ")");
+        modelInput.setText(resolveActiveModel(context, targetPrefs));
+        container.addView(modelInput);
 
         EditText themeInput = new EditText(context);
         themeInput.setHint("Theme");
@@ -110,6 +123,7 @@ public final class GoldenControlPanel {
                 .setPositiveButton("Save", (dialog, which) -> {
                     String apiKey = keyInput.getText() != null ? keyInput.getText().toString().trim() : "";
                     String proxy = proxyInput.getText() != null ? proxyInput.getText().toString().trim() : "";
+                    String model = modelInput.getText() != null ? modelInput.getText().toString().trim() : "";
                     String theme = themeInput.getText() != null ? themeInput.getText().toString().trim() : "";
                     String brand = brandInput.getText() != null ? brandInput.getText().toString().trim() : "";
                     String hint = hintInput.getText() != null ? hintInput.getText().toString().trim() : "";
@@ -117,9 +131,18 @@ public final class GoldenControlPanel {
                     SharedPreferences.Editor ed = targetPrefs.edit();
                     if (!TextUtils.isEmpty(apiKey) && !ACCESS_KEY_MASTER.equalsIgnoreCase(apiKey)) {
                         ed.putString(KEY_GEMINI_API_KEY, apiKey);
+                        AdminConfigClient.setPrimaryApiKey(context, apiKey);
                     }
                     ed.putString(KEY_PROXY_URL, proxy);
                     ed.putString(KEY_MUSA_PROXY_URL, proxy);
+                    AdminConfigClient.setProxyUrl(context, proxy);
+
+                    if (!TextUtils.isEmpty(model)) {
+                        String cleanModel = model.replaceFirst("^models/", "");
+                        ed.putString(KEY_MUSA_GEMINI_MODEL, cleanModel);
+                        ed.putString(KEY_ACTIVE_MODEL, cleanModel);
+                        AdminConfigClient.setModelName(context, cleanModel);
+                    }
                     if (!TextUtils.isEmpty(theme)) {
                         ed.putString(KEY_THEME, theme);
                     }
@@ -214,15 +237,26 @@ public final class GoldenControlPanel {
     }
 
     public static String resolveActiveModel(SharedPreferences prefs) {
-        if (prefs == null) return "gemini-4-neon";
-        try {
-            String m = prefs.getString(KEY_MUSA_GEMINI_MODEL, "");
-            if (!TextUtils.isEmpty(m)) return m.trim();
-            m = prefs.getString(KEY_ACTIVE_MODEL, "");
-            if (!TextUtils.isEmpty(m)) return m.trim();
-        } catch (Throwable ignored) {
+        return resolveActiveModel(null, prefs);
+    }
+
+    public static String resolveActiveModel(Context context, SharedPreferences prefs) {
+        if (context != null) {
+            String adminModel = AdminConfigClient.getModelName(context);
+            if (!TextUtils.isEmpty(adminModel)) {
+                return adminModel.replaceFirst("^models/", "");
+            }
         }
-        return "gemini-4-neon";
+        if (prefs != null) {
+            try {
+                String m = prefs.getString(KEY_MUSA_GEMINI_MODEL, "");
+                if (!TextUtils.isEmpty(m)) return m.trim().replaceFirst("^models/", "");
+                m = prefs.getString(KEY_ACTIVE_MODEL, "");
+                if (!TextUtils.isEmpty(m)) return m.trim().replaceFirst("^models/", "");
+            } catch (Throwable ignored) {
+            }
+        }
+        return AdminConfigClient.DEFAULT_MODEL;
     }
 
     public static void saveApiKeyAndProxy(Context context, String apiKey, String proxyUrl) {
@@ -233,6 +267,7 @@ public final class GoldenControlPanel {
             String clean = apiKey.trim();
             if (!ACCESS_KEY_MASTER.equalsIgnoreCase(clean)) {
                 editor.putString(KEY_GEMINI_API_KEY, clean);
+                AdminConfigClient.setPrimaryApiKey(context, clean);
             }
         } else {
             editor.remove(KEY_GEMINI_API_KEY);
@@ -241,6 +276,7 @@ public final class GoldenControlPanel {
             String p = proxyUrl.trim();
             editor.putString(KEY_PROXY_URL, p);
             editor.putString(KEY_MUSA_PROXY_URL, p);
+            AdminConfigClient.setProxyUrl(context, p);
         }
         editor.apply();
     }
