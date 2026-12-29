@@ -24,6 +24,18 @@ public class AdminConfigClient {
     private static final String KEY_CONFIG_JSON = "cached_config_json";
     private static final String KEY_SAMPLES_JSON = "cached_samples_json";
 
+    // ---------- Unified API Keys & Model (GoldenControlPanel + Settings + GeminiClient) ----------
+    private static final String KEY_PRIMARY_API = "gemini_api_key_1";
+    private static final String KEY_BACKUP_2 = "gemini_api_key_2";
+    private static final String KEY_BACKUP_3 = "gemini_api_key_3";
+    private static final String KEY_BACKUP_4 = "gemini_api_key_4";
+    private static final String KEY_PROXY_URL = "proxy_endpoint_url";
+    private static final String KEY_MODEL_NAME = "active_gemini_model";
+    private static final String KEY_AUTO_LOG = "auto_log_enabled";
+    private static final String KEY_AUTO_TTS = "auto_tts_enabled";
+
+    public static final String DEFAULT_MODEL = "gemini-3.8-flash";
+
     public static class TrainingSample {
         public final String profile;
         public final String prompt;
@@ -109,6 +121,108 @@ public class AdminConfigClient {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final List<TrainingSample> sessionSamples = new ArrayList<>();
 
+    // ---------- Static Unified Helper Methods (سب فائلوں کے لیے) ----------
+
+    private static SharedPreferences getPrefs(Context context) {
+        return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static void setPrimaryApiKey(Context context, String key) {
+        if (context == null) return;
+        String cleanKey = key == null ? "" : key.trim();
+        getPrefs(context).edit().putString(KEY_PRIMARY_API, cleanKey).apply();
+    }
+
+    public static String getPrimaryApiKey(Context context) {
+        if (context == null) return "";
+        return getPrefs(context).getString(KEY_PRIMARY_API, "").trim();
+    }
+
+    public static void setBackupKey(Context context, int slot, String key) {
+        if (context == null) return;
+        String cleanKey = key == null ? "" : key.trim();
+        SharedPreferences.Editor editor = getPrefs(context).edit();
+        if (slot == 2) editor.putString(KEY_BACKUP_2, cleanKey);
+        else if (slot == 3) editor.putString(KEY_BACKUP_3, cleanKey);
+        else if (slot == 4) editor.putString(KEY_BACKUP_4, cleanKey);
+        editor.apply();
+    }
+
+    public static String getBackupKey(Context context, int slot) {
+        if (context == null) return "";
+        SharedPreferences prefs = getPrefs(context);
+        if (slot == 2) return prefs.getString(KEY_BACKUP_2, "").trim();
+        if (slot == 3) return prefs.getString(KEY_BACKUP_3, "").trim();
+        if (slot == 4) return prefs.getString(KEY_BACKUP_4, "").trim();
+        return "";
+    }
+
+    public static String getActiveApiKey(Context context) {
+        if (context == null) return "";
+        SharedPreferences prefs = getPrefs(context);
+        String k1 = prefs.getString(KEY_PRIMARY_API, "").trim();
+        if (!k1.isEmpty()) return k1;
+        String k2 = prefs.getString(KEY_BACKUP_2, "").trim();
+        if (!k2.isEmpty()) return k2;
+        String k3 = prefs.getString(KEY_BACKUP_3, "").trim();
+        if (!k3.isEmpty()) return k3;
+        String k4 = prefs.getString(KEY_BACKUP_4, "").trim();
+        if (!k4.isEmpty()) return k4;
+        return "";
+    }
+
+    public static boolean hasValidKey(Context context) {
+        return !getActiveApiKey(context).isEmpty();
+    }
+
+    public static void setModelName(Context context, String model) {
+        if (context == null) return;
+        String cleanModel = (model == null || model.trim().isEmpty()) ? DEFAULT_MODEL : model.trim();
+        getPrefs(context).edit().putString(KEY_MODEL_NAME, cleanModel).apply();
+    }
+
+    public static String getModelName(Context context) {
+        if (context == null) return DEFAULT_MODEL;
+        String saved = getPrefs(context).getString(KEY_MODEL_NAME, DEFAULT_MODEL).trim();
+        return saved.isEmpty() ? DEFAULT_MODEL : saved;
+    }
+
+    public static void setProxyUrl(Context context, String url) {
+        if (context == null) return;
+        getPrefs(context).edit().putString(KEY_PROXY_URL, url == null ? "" : url.trim()).apply();
+    }
+
+    public static String getProxyUrl(Context context) {
+        if (context == null) return "";
+        return getPrefs(context).getString(KEY_PROXY_URL, "").trim();
+    }
+
+    public static void setAutoLogEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        getPrefs(context).edit().putBoolean(KEY_AUTO_LOG, enabled).apply();
+    }
+
+    public static boolean isAutoLogEnabled(Context context) {
+        if (context == null) return true;
+        return getPrefs(context).getBoolean(KEY_AUTO_LOG, true);
+    }
+
+    public static void setAutoTtsEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        getPrefs(context).edit().putBoolean(KEY_AUTO_TTS, enabled).apply();
+    }
+
+    public static boolean isAutoTtsEnabled(Context context) {
+        if (context == null) return true;
+        return getPrefs(context).getBoolean(KEY_AUTO_TTS, true);
+    }
+
+    public static String getStatusLabel(Context context) {
+        return hasValidKey(context) ? "Ready" : "Key Needed";
+    }
+
+    // ---------- Existing Config & Dataset Methods ----------
+
     public void fetchConfig(String configUrl, ConfigCallback callback) {
         fetchConfig(configUrl, null, callback);
     }
@@ -190,7 +304,7 @@ public class AdminConfigClient {
 
     public void saveLocalConfig(Context context, Config config) {
         if (context == null || config == null) return;
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = getPrefs(context);
         JSONArray arr = new JSONArray();
         for (TrainingSample s : getTrainingSamples()) {
             arr.put(s.toJson());
@@ -203,7 +317,7 @@ public class AdminConfigClient {
 
     public Config loadLocalConfig(Context context) {
         if (context == null) return null;
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = getPrefs(context);
         String rawConfig = prefs.getString(KEY_CONFIG_JSON, "");
         String rawSamples = prefs.getString(KEY_SAMPLES_JSON, "");
         if (rawConfig == null || rawConfig.isEmpty()) return null;
