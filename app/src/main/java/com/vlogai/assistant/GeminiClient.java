@@ -199,6 +199,23 @@ public class GeminiClient {
 
     // --- Direct Entry Points for MainActivity ---
 
+    public static void linkApiKeyNow(Context context, String apiKey, String proxyUrl) {
+        if (context == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (apiKey != null && !apiKey.trim().isEmpty()) {
+            editor.putString("gemini_api_key", apiKey.trim());
+        }
+        if (proxyUrl != null) {
+            editor.putString("proxy_url", proxyUrl.trim());
+        }
+        editor.apply();
+
+        GeminiClient client = new GeminiClient(apiKey, DEFAULT_MODEL, proxyUrl);
+        client.resetCooldowns();
+        client.clearCache();
+    }
+
     public static String ask(Context context, String prompt, String mode, String langHint) {
         if (context == null || prompt == null || prompt.trim().isEmpty()) {
             return "";
@@ -209,7 +226,7 @@ public class GeminiClient {
             return "";
         }
 
-        String proxyUrl = readPrefsString(prefs, GoldenControlPanel.KEY_PROXY_URL);
+        String proxyUrl = readProxyUrl(prefs);
         GeminiClient client = new GeminiClient(
                 keys,
                 DEFAULT_MODEL,
@@ -279,14 +296,19 @@ public class GeminiClient {
         return result[0];
     }
 
-    private static String readPrefsString(SharedPreferences prefs, String key) {
-        if (prefs == null || TextUtils.isEmpty(key)) return "";
+    private static String readProxyUrl(SharedPreferences prefs) {
+        if (prefs == null) return "";
         try {
-            String val = prefs.getString(key, "");
-            return val != null ? val.trim() : "";
+            Object val = prefs.getAll().get("proxy_url");
+            if (val instanceof String) return ((String) val).trim();
         } catch (Throwable ignored) {
-            return "";
         }
+        try {
+            String val = prefs.getString("KEY_PROXY_URL", "");
+            if (!TextUtils.isEmpty(val)) return val.trim();
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     private static List<String> collectKeysFromPrefs(SharedPreferences prefs) {
@@ -296,16 +318,6 @@ public class GeminiClient {
         try {
             addUniqueKey(found, GoldenControlPanel.resolveActiveApiKey(prefs));
         } catch (Throwable ignored) {
-        }
-
-        String[] candidateKeys = new String[]{
-                GoldenControlPanel.KEY_API_KEY,
-                GoldenControlPanel.KEY_API_KEY_2,
-                GoldenControlPanel.KEY_API_KEY_3,
-                GoldenControlPanel.KEY_API_KEY_4
-        };
-        for (String k : candidateKeys) {
-            addUniqueKey(found, readPrefsString(prefs, k));
         }
 
         Map<String, ?> all = prefs.getAll();
@@ -382,7 +394,7 @@ public class GeminiClient {
         if (prefs == null) return;
         List<String> keys = collectKeysFromPrefs(prefs);
         setApiKeys(keys);
-        String proxy = readPrefsString(prefs, GoldenControlPanel.KEY_PROXY_URL);
+        String proxy = readProxyUrl(prefs);
         if (!TextUtils.isEmpty(proxy)) {
             resetCooldowns();
         }
@@ -600,6 +612,10 @@ public class GeminiClient {
                 .replaceAll("[*_#`~>]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
+    }
+
+    public static List<String> splitForVoiceChunks(String text, int maxCharsPerChunk) {
+        return splitTextChunks(text, maxCharsPerChunk);
     }
 
     public synchronized String getKeyHealthReport() {
