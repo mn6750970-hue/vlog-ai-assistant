@@ -203,7 +203,9 @@ public final class UiSyncBridge {
         card.addView(divider);
 
         EditText promptInput = new EditText(act);
-        promptInput.setHint(prefs.getString(GoldenControlPanel.KEY_COMPOSER_HINT, "اے آئی سے پوچھیں..."));
+        promptInput.setHint(prefs != null
+                ? prefs.getString(GoldenControlPanel.KEY_COMPOSER_HINT, "اے آئی سے پوچھیں...")
+                : "اے آئی سے پوچھیں...");
         promptInput.setTextColor(TEXT_DARK);
         promptInput.setHintTextColor(TEXT_MUTED);
         promptInput.setBackground(null);
@@ -267,9 +269,10 @@ public final class UiSyncBridge {
         micBtn.setOnClickListener(v -> host.onToggleMic());
         actionRow.addView(micBtn);
 
-        Button sendBtn = makeRoundBtn(host,
-                prefs.getString(GoldenControlPanel.KEY_SEND_LABEL, "Send"),
-                accent, BG_WHITE);
+        String sendLabel = prefs != null
+                ? prefs.getString(GoldenControlPanel.KEY_SEND_LABEL, "Send")
+                : "Send";
+        Button sendBtn = makeRoundBtn(host, sendLabel, accent, BG_WHITE);
         sendBtn.setOnClickListener(v -> host.onSend());
         actionRow.addView(sendBtn);
 
@@ -297,10 +300,16 @@ public final class UiSyncBridge {
         int accent = (palette != null) ? palette.accent : GOLD_ACCENT;
 
         if (refs.promptInput != null) {
-            refs.promptInput.setHint(prefs.getString(GoldenControlPanel.KEY_COMPOSER_HINT, "اے آئی سے پوچھیں..."));
+            String hint = prefs != null
+                    ? prefs.getString(GoldenControlPanel.KEY_COMPOSER_HINT, "اے آئی سے پوچھیں...")
+                    : "اے آئی سے پوچھیں...";
+            refs.promptInput.setHint(hint);
         }
         if (refs.sendBtn != null) {
-            refs.sendBtn.setText(prefs.getString(GoldenControlPanel.KEY_SEND_LABEL, "Send"));
+            String sendLabel = prefs != null
+                    ? prefs.getString(GoldenControlPanel.KEY_SEND_LABEL, "Send")
+                    : "Send";
+            refs.sendBtn.setText(sendLabel);
             GradientDrawable sBg = new GradientDrawable();
             sBg.setCornerRadius(host.dp(20));
             sBg.setColor(accent);
@@ -321,20 +330,26 @@ public final class UiSyncBridge {
             refs.statusText.setTextColor(GOLD_ACCENT);
             return;
         }
-        SharedPreferences prefs = host.prefs();
-        boolean hasKey = !TextUtils.isEmpty(GoldenControlPanel.resolveActiveApiKey(prefs));
-        boolean hasProxy = !TextUtils.isEmpty(prefs.getString(GoldenControlPanel.KEY_PROXY_URL, "").trim());
+        MainActivity act = host.activity();
+        boolean hasKey = AdminConfigClient.hasValidKey(act);
+        String proxy = AdminConfigClient.getProxyUrl(act);
+        String model = AdminConfigClient.getModelName(act);
+        boolean hasProxy = !TextUtils.isEmpty(proxy);
         refs.statusText.setTextColor(TEXT_MUTED);
         refs.statusText.setText("اے آئی • " + host.activeMode()
+                + (TextUtils.isEmpty(model) ? "" : " • " + model)
                 + (hasKey ? " • Ready" : " • Key Needed")
                 + (hasProxy ? " • Proxy" : ""));
     }
 
     public static String buildStatsText(Host host) {
-        SharedPreferences prefs = host.prefs();
-        boolean hasKey = !TextUtils.isEmpty(GoldenControlPanel.resolveActiveApiKey(prefs));
-        boolean hasProxy = !TextUtils.isEmpty(prefs.getString(GoldenControlPanel.KEY_PROXY_URL, "").trim());
+        MainActivity act = host.activity();
+        boolean hasKey = AdminConfigClient.hasValidKey(act);
+        String proxy = AdminConfigClient.getProxyUrl(act);
+        String model = AdminConfigClient.getModelName(act);
+        boolean hasProxy = !TextUtils.isEmpty(proxy);
         return "Mode: " + host.activeMode()
+                + " | Model: " + (TextUtils.isEmpty(model) ? AdminConfigClient.DEFAULT_MODEL : model)
                 + " | Net: " + (host.isNetworkAvailable() ? "Online" : "Offline")
                 + " | API: " + (hasKey ? "Ready" : "Missing")
                 + " | Proxy: " + (hasProxy ? "On" : "Off")
