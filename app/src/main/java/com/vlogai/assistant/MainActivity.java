@@ -1114,9 +1114,17 @@ public class MainActivity extends AppCompatActivity
         syncLiveEngineState();
     }
 
-    public void onClearChatRequested() {
-        chatMessages.removeAllViews();
+    @Override
+    public void onNewChatClicked() {
+        if (chatMessages != null) {
+            chatMessages.removeAllViews();
+        }
         chatHistory.clear();
         getPrefs().edit().remove(KEY_CHAT_SNAPSHOT).apply();
+        Toast.makeText(this, "New chat started", Toast.LENGTH_SHORT).show();
+    }
+
+    public void onClearChatRequested() {
+        onNewChatClicked();
     }
 }
