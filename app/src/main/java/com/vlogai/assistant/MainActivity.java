@@ -20,17 +20,16 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
-import android.text.Editable;
+import android.speech.SpeechRecognizer;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -47,7 +46,8 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 
 import org.json.JSONArray;
 
-import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,7 +55,8 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class MainActivity extends AppCompatActivity implements TopBarSettingsHelper.TopBarListener {
+public class MainActivity extends AppCompatActivity
+        implements TopBarSettingsHelper.TopBarListener, UiSyncBridge.Host {
 
     private static final int REQ_PERM = 101;
     private static final int REQ_SPEECH = 205;
@@ -88,15 +89,20 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private View topBarView;
     private ScrollView chatScroll;
     private LinearLayout chatMessages;
+    private LinearLayout composerDock;
     private TextView attachmentChip;
     private EditText promptInput;
     private Button sendBtn;
     private Button liveBtn;
+    private UiSyncBridge.ComposerRefs composerRefs;
 
     private Uri attachedUri;
+    private Uri pendingCameraUri;
     private String attachedType = "";
 
     private MusaVoiceHelper voiceHelper;
+    private SpeechRecognizer speechRecognizer;
+    private boolean isListeningVoice = false;
     private boolean ttsEnabled = true;
     private boolean isSending = false;
     private String replyLanguageHint = "Auto";
@@ -130,6 +136,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         }
 
         initVoiceHelper();
+        initSpeechRecognizer();
 
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(currentPalette.bg);
@@ -154,147 +161,152 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         chatMessages = new LinearLayout(this);
         chatMessages.setOrientation(LinearLayout.VERTICAL);
         chatMessages.setBackgroundColor(currentPalette.bg);
-        chatMessages.setPadding(dp(14), dp(12), dp(14), dp(138));
+        chatMessages.setPadding(dp(14), dp(12), dp(14), dp(220));
         chatScroll.addView(chatMessages);
 
         mainCol.addView(chatScroll);
         rootLayout.addView(mainCol);
 
-        LinearLayout composerDock = new LinearLayout(this);
+        composerDock = new LinearLayout(this);
         composerDock.setOrientation(LinearLayout.VERTICAL);
         FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        dockLp.setMargins(dp(12), dp(8), dp(12), dp(14));
+        dockLp.setMargins(dp(12), dp(8), dp(12), dp(12));
         composerDock.setLayoutParams(dockLp);
 
-        composerDock.addView(buildQuickChipsBar());
+        composerDock.addView(UiSyncBridge.buildQuickChipsBar(this));
 
-        attachmentChip = new TextView(this);
-        attachmentChip.setVisibility(View.GONE);
-        attachmentChip.setTextColor(TEXT_DARK);
-        attachmentChip.setTextSize(12f);
-        attachmentChip.setPadding(dp(12), dp(6), dp(12), dp(6));
-        GradientDrawable chipBg = new GradientDrawable();
-        chipBg.setCornerRadius(dp(14));
-        chipBg.setColor(BG_GOLDEN_CARD);
-        chipBg.setStroke(dp(1), GOLD_BORDER);
-        attachmentChip.setBackground(chipBg);
-        attachmentChip.setOnClickListener(v -> clearAttachment());
-        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chipLp.setMargins(dp(4), 0, dp(4), dp(6));
-        attachmentChip.setLayoutParams(chipLp);
+        attachmentChip = UiSyncBridge.buildAttachmentChip(this);
         composerDock.addView(attachmentChip);
 
-        LinearLayout pill = new LinearLayout(this);
-        pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(8), dp(6), dp(8), dp(6));
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setCornerRadius(dp(28));
-        pillBg.setColor(BG_GOLDEN_SOFT);
-        pillBg.setStroke(dp(1), GOLD_BORDER);
-        pill.setBackground(pillBg);
-
-        Button plusBtn = makeRoundBtn("+", BG_GOLDEN_CARD, TEXT_DARK);
-        plusBtn.setOnClickListener(v -> showLiveToolsSheet());
-        pill.addView(plusBtn);
-
-        promptInput = new EditText(this);
-        promptInput.setHint(prefs.getString(GoldenControlPanel.KEY_COMPOSER_HINT, "اے آئی سے پوچھیں..."));
-        promptInput.setTextColor(TEXT_DARK);
-        promptInput.setHintTextColor(TEXT_MUTED);
-        promptInput.setBackground(null);
-        promptInput.setSingleLine(false);
-        promptInput.setMaxLines(4);
-        promptInput.setPadding(dp(10), dp(8), dp(8), dp(8));
-        promptInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         String savedDraft = prefs.getString(KEY_DRAFT, "");
-        if (!TextUtils.isEmpty(savedDraft)) {
-            promptInput.setText(savedDraft);
-            promptInput.setSelection(savedDraft.length());
-        }
-        promptInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override
-            public void afterTextChanged(Editable s) {
-                getPrefs().edit().putString(KEY_DRAFT, s.toString()).apply();
-            }
-        });
-        pill.addView(promptInput);
+        composerRefs = UiSyncBridge.buildComposerCard(this, savedDraft);
+        promptInput = composerRefs.promptInput;
+        sendBtn = composerRefs.sendBtn;
+        liveBtn = composerRefs.liveBtn;
+        composerDock.addView(composerRefs.card);
 
-        Button micBtn = makeRoundBtn("Mic", BG_GOLDEN_CARD, TEXT_DARK);
-        micBtn.setOnClickListener(v -> startVoiceInput());
-        pill.addView(micBtn);
-
-        sendBtn = makeRoundBtn(prefs.getString(GoldenControlPanel.KEY_SEND_LABEL, "Send"),
-                currentPalette.accent, BG_WHITE);
-        sendBtn.setOnClickListener(v -> sendMessageFlow());
-        pill.addView(sendBtn);
-
-        liveBtn = makeRoundBtn(ttsEnabled ? "Live" : "Mute", BG_GOLDEN_CARD, currentPalette.accent);
-        liveBtn.setOnClickListener(v -> toggleLiveVoice());
-        liveBtn.setOnLongClickListener(v -> {
-            if (!TextUtils.isEmpty(lastReply) && voiceHelper != null) {
-                voiceHelper.speak(lastReply, lastSpokenLocaleTag);
-                Toast.makeText(this, "Speaking last reply", Toast.LENGTH_SHORT).show();
-            }
-            return true;
-        });
-        pill.addView(liveBtn);
-
-        composerDock.addView(pill);
         rootLayout.addView(composerDock);
 
         setContentView(rootLayout);
         MusaGoldenOverlayHelper.attachToActivity(this);
         restoreChatHistory(prefs);
         requestBasicPermissions();
+        adjustChatBottomPadding();
+    }
+
+    private void adjustChatBottomPadding() {
+        if (composerDock == null || chatMessages == null) return;
+        composerDock.post(() -> {
+            int h = composerDock.getHeight();
+            if (h > 0 && chatMessages != null) {
+                chatMessages.setPadding(dp(14), dp(12), dp(14), h + dp(20));
+            }
+        });
+    }
+
+    private void initSpeechRecognizer() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            speechRecognizer = null;
+            return;
+        }
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        speechRecognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) {
+                isListeningVoice = true;
+                UiSyncBridge.refreshStatus(MainActivity.this, composerRefs);
+            }
+            @Override public void onBeginningOfSpeech() {
+                UiSyncBridge.refreshStatus(MainActivity.this, composerRefs);
+            }
+            @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() {
+                isListeningVoice = false;
+                UiSyncBridge.refreshStatus(MainActivity.this, composerRefs);
+            }
+            @Override public void onError(int error) {
+                isListeningVoice = false;
+                UiSyncBridge.refreshStatus(MainActivity.this, composerRefs);
+                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    Toast.makeText(MainActivity.this, "آواز واضح نہیں آئی، دوبارہ بولیں", Toast.LENGTH_SHORT).show();
+                }
+            }
+            @Override public void onResults(Bundle results) {
+                isListeningVoice = false;
+                UiSyncBridge.refreshStatus(MainActivity.this, composerRefs);
+                ArrayList<String> matches = results != null
+                        ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                if (matches != null && !matches.isEmpty()) {
+                    String spoken = matches.get(0).trim();
+                    if (!TextUtils.isEmpty(spoken)) {
+                        promptInput.setText(spoken);
+                        promptInput.setSelection(spoken.length());
+                        sendMessageFlow();
+                    }
+                }
+            }
+            @Override public void onPartialResults(Bundle partialResults) {
+                ArrayList<String> matches = partialResults != null
+                        ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                if (matches != null && !matches.isEmpty() && promptInput != null) {
+                    String partial = matches.get(0).trim();
+                    if (!TextUtils.isEmpty(partial)) {
+                        promptInput.setText(partial);
+                        promptInput.setSelection(partial.length());
+                    }
+                }
+            }
+            @Override public void onEvent(int eventType, Bundle params) {}
+        });
+    }
+
+    private void toggleVoiceRecordingAndReply() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM);
+            return;
+        }
+        if (isListeningVoice && speechRecognizer != null) {
+            speechRecognizer.stopListening();
+            isListeningVoice = false;
+            UiSyncBridge.refreshStatus(this, composerRefs);
+            return;
+        }
+        if (speechRecognizer != null) {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lastSpokenLocaleTag);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            isListeningVoice = true;
+            UiSyncBridge.refreshStatus(this, composerRefs);
+            try {
+                speechRecognizer.startListening(intent);
+                return;
+            } catch (Throwable ignored) {
+                isListeningVoice = false;
+            }
+        }
+        startVoiceInput();
     }
 
     private SharedPreferences getPrefs() {
         return getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    private View buildQuickChipsBar() {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hsvLp.bottomMargin = dp(6);
-        hsv.setLayoutParams(hsvLp);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-
-        String[] chips = {
-                "Summarize", "Translate", "CodeFix", "UrduReply",
-                "Retry", "Search", "Bookmarks", "Export", "Lang", "Stats", "Panel"
-        };
-        for (String label : chips) {
-            TextView chip = new TextView(this);
-            chip.setText(label);
-            chip.setTextColor(TEXT_DARK);
-            chip.setTextSize(11f);
-            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(14));
-            bg.setColor(BG_GOLDEN_SOFT);
-            bg.setStroke(dp(1), GOLD_BORDER);
-            chip.setBackground(bg);
-
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(6);
-            chip.setLayoutParams(lp);
-
-            chip.setOnClickListener(v -> handleQuickChip(label));
-            row.addView(chip);
+    private void speakSafe(String text) {
+        if (voiceHelper == null || TextUtils.isEmpty(text)) return;
+        try {
+            Method m2 = voiceHelper.getClass().getMethod("speak", Context.class, String.class);
+            m2.invoke(voiceHelper, this, text);
+            return;
+        } catch (Throwable ignored) {
         }
-
-        hsv.addView(row);
-        return hsv;
+        try {
+            Method m1 = voiceHelper.getClass().getMethod("speak", String.class);
+            m1.invoke(voiceHelper, text);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void handleQuickChip(String label) {
@@ -361,23 +373,10 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
 
     private void openGoldenControlPanel() {
         GoldenControlPanel.open(this, getPrefs(), new GoldenControlPanel.Callbacks() {
-            @Override
-            public void onSettingsApplied() {
-                syncLiveEngineState();
-            }
-
-            @Override
-            public void onThemeChanged(String themeName) {
-                syncLiveEngineState();
-            }
-
-            @Override
-            public String getHistoryExport() {
-                return TextUtils.join("\n", chatHistory);
-            }
-
-            @Override
-            public void onClearHistory() {
+            @Override public void onSettingsApplied() { syncLiveEngineState(); }
+            @Override public void onThemeChanged(String themeName) { syncLiveEngineState(); }
+            @Override public String getHistoryExport() { return TextUtils.join("\n", chatHistory); }
+            @Override public void onClearHistory() {
                 chatMessages.removeAllViews();
                 chatHistory.clear();
                 getPrefs().edit().remove(KEY_CHAT_SNAPSHOT).apply();
@@ -393,44 +392,87 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         if (topBarView != null) topBarView.setBackgroundColor(currentPalette.card);
         if (chatScroll != null) chatScroll.setBackgroundColor(currentPalette.bg);
         if (chatMessages != null) chatMessages.setBackgroundColor(currentPalette.bg);
-        if (promptInput != null) {
-            promptInput.setHint(prefs.getString(GoldenControlPanel.KEY_COMPOSER_HINT, "اے آئی سے پوچھیں..."));
-        }
-        if (sendBtn != null) {
-            sendBtn.setText(prefs.getString(GoldenControlPanel.KEY_SEND_LABEL, "Send"));
-        }
-        if (liveBtn != null) {
-            liveBtn.setText(ttsEnabled ? "Live" : "Mute");
-        }
-        if (voiceHelper != null) {
-            voiceHelper.setMuted(!ttsEnabled);
-        }
+        if (voiceHelper != null) voiceHelper.setMuted(!ttsEnabled);
+        UiSyncBridge.applyLiveState(this, composerRefs);
     }
 
     private void showLiveToolsSheet() {
         BottomSheetDialog sheet = new BottomSheetDialog(this);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(currentPalette.bg);
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(14), dp(16), dp(22));
-        box.setBackgroundColor(BG_WHITE);
+        box.setPadding(dp(16), dp(14), dp(16), dp(26));
+        box.setBackgroundColor(currentPalette.bg);
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setWeightSum(3f);
 
-        topRow.addView(makeSheetTile(ToolIconsDrawable.TOOL_PHOTOS, "Photos", () -> {
+        topRow.addView(makeBigCardTile(ToolIconsDrawable.TOOL_PHOTOS, "Photos", () -> {
             sheet.dismiss();
             pickMedia(Intent.ACTION_PICK, "image/*", REQ_PICK_IMAGE, "Select Photo");
         }));
-        topRow.addView(makeSheetTile(ToolIconsDrawable.TOOL_CAMERA, "Camera", () -> {
+        topRow.addView(makeBigCardTile(ToolIconsDrawable.TOOL_CAMERA, "Camera", () -> {
             sheet.dismiss();
             showAttachmentDialog();
         }));
-        topRow.addView(makeSheetTile(ToolIconsDrawable.TOOL_AVATAR, "Voice", () -> {
+        topRow.addView(makeBigCardTile(ToolIconsDrawable.TOOL_AVATAR, "Avatar", () -> {
             sheet.dismiss();
-            startVoiceInput();
+            toggleVoiceRecordingAndReply();
         }));
         box.addView(topRow);
+
+        LinearLayout banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.HORIZONTAL);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable bannerBg = new GradientDrawable();
+        bannerBg.setCornerRadius(dp(18));
+        bannerBg.setColor(BG_GOLDEN_SOFT);
+        bannerBg.setStroke(dp(1), GOLD_BORDER);
+        banner.setBackground(bannerBg);
+        LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bannerLp.setMargins(0, dp(12), 0, dp(12));
+        banner.setLayoutParams(bannerLp);
+
+        LinearLayout bannerText = new LinearLayout(this);
+        bannerText.setOrientation(LinearLayout.VERTICAL);
+        bannerText.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView bTitle = new TextView(this);
+        bTitle.setText("اے آئی Live Engine");
+        bTitle.setTextColor(TEXT_DARK);
+        bTitle.setTextSize(14f);
+        bTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        bannerText.addView(bTitle);
+
+        TextView bSub = new TextView(this);
+        bSub.setText(getSessionStatsJson());
+        bSub.setTextColor(TEXT_MUTED);
+        bSub.setTextSize(11f);
+        bannerText.addView(bSub);
+
+        TextView panelBtn = new TextView(this);
+        panelBtn.setText("Panel");
+        panelBtn.setTextColor(BG_WHITE);
+        panelBtn.setTextSize(12f);
+        panelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        panelBtn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable pBg = new GradientDrawable();
+        pBg.setCornerRadius(dp(16));
+        pBg.setColor(currentPalette.accent);
+        panelBtn.setBackground(pBg);
+        panelBtn.setOnClickListener(v -> {
+            sheet.dismiss();
+            openGoldenControlPanel();
+        });
+
+        banner.addView(bannerText);
+        banner.addView(panelBtn);
+        box.addView(banner);
 
         List<LiveAppEngine.ToolSpec> tools = LiveAppEngine.loadTools(getPrefs());
         for (LiveAppEngine.ToolSpec t : tools) {
@@ -438,59 +480,81 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), dp(10), dp(8), dp(10));
+            row.setPadding(dp(12), dp(12), dp(12), dp(12));
             row.setOnClickListener(v -> {
                 sheet.dismiss();
                 activeMode = t.mode;
                 getPrefs().edit().putString(TopBarSettingsHelper.KEY_MODE, activeMode).apply();
                 insertPromptPrefix(t.promptTemplate);
+                UiSyncBridge.refreshStatus(this, composerRefs);
             });
+
+            FrameLayout iconWrap = new FrameLayout(this);
+            iconWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+            GradientDrawable iconBg = new GradientDrawable();
+            iconBg.setCornerRadius(dp(12));
+            iconBg.setColor(BG_GOLDEN_SOFT);
+            iconWrap.setBackground(iconBg);
 
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(ToolIconsDrawable.forTool(this, t.iconKey, currentPalette.accent));
-            row.addView(iv, new LinearLayout.LayoutParams(dp(26), dp(26)));
+            iconWrap.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            row.addView(iconWrap);
 
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            col.setPadding(dp(12), 0, 0, 0);
+            col.setPadding(dp(14), 0, 0, 0);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView title = new TextView(this);
             title.setText(t.title);
             title.setTextColor(TEXT_DARK);
-            title.setTextSize(14f);
+            title.setTextSize(15f);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
             col.addView(title);
 
             TextView sub = new TextView(this);
             sub.setText(t.subtitle);
             sub.setTextColor(TEXT_MUTED);
-            sub.setTextSize(11f);
+            sub.setTextSize(12f);
             col.addView(sub);
 
             row.addView(col);
             box.addView(row);
         }
 
-        sheet.setContentView(box);
+        scroll.addView(box);
+        sheet.setContentView(scroll);
         sheet.show();
     }
 
-    private View makeSheetTile(String iconKey, String label, Runnable onClick) {
+    private View makeBigCardTile(String iconKey, String label, Runnable onClick) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
-        tile.setPadding(dp(8), dp(12), dp(8), dp(12));
-        tile.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tile.setPadding(dp(10), dp(18), dp(10), dp(18));
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(dp(22));
+        cardBg.setColor(BG_GOLDEN_SOFT);
+        cardBg.setStroke(dp(1), GOLD_BORDER);
+        tile.setBackground(cardBg);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(4), 0, dp(4), 0);
+        tile.setLayoutParams(lp);
         tile.setOnClickListener(v -> onClick.run());
 
         ImageView iv = new ImageView(this);
-        iv.setImageDrawable(ToolIconsDrawable.forTool(this, iconKey, currentPalette.accent));
+        iv.setImageDrawable(ToolIconsDrawable.forTool(this, iconKey, TEXT_DARK));
         tile.addView(iv, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextColor(TEXT_DARK);
-        tv.setTextSize(12f);
-        tv.setPadding(0, dp(4), 0, 0);
+        tv.setTextSize(13f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(0, dp(8), 0, 0);
         tile.addView(tv);
         return tile;
     }
@@ -560,7 +624,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
                 .show();
     }
 
-    private boolean isNetworkAvailable() {
+    @Override
+    public boolean isNetworkAvailable() {
         ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm == null) return true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -587,6 +652,10 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         super.onPause();
         saveChatHistory();
         saveBookmarks();
+        if (speechRecognizer != null && isListeningVoice) {
+            speechRecognizer.stopListening();
+            isListeningVoice = false;
+        }
         if (voiceHelper != null) {
             voiceHelper.pauseIfInCall();
         }
@@ -613,6 +682,10 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     protected void onDestroy() {
         saveChatHistory();
         saveBookmarks();
+        if (speechRecognizer != null) {
+            speechRecognizer.destroy();
+            speechRecognizer = null;
+        }
         if (voiceHelper != null) {
             voiceHelper.shutdown();
             voiceHelper = null;
@@ -630,20 +703,13 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         voiceHelper.applyVoiceMode(MusaVoiceHelper.VoiceMode.MUSA_SOFT);
         voiceHelper.setMuted(!ttsEnabled);
         voiceHelper.setVoiceListener(new MusaVoiceHelper.VoiceListener() {
-            @Override
-            public void onSpeakingStarted(String engine, String language) {
+            @Override public void onSpeakingStarted(String engine, String language) {
                 if (liveBtn != null) liveBtn.setText("Stop");
             }
-
-            @Override
-            public void onSpeakingFinished() {
+            @Override public void onSpeakingFinished() {
                 if (liveBtn != null) liveBtn.setText(ttsEnabled ? "Live" : "Mute");
             }
-
-            @Override
-            public void onFallbackUsed(String reason) {
-                // Silent fallback to offline TTS
-            }
+            @Override public void onFallbackUsed(String reason) {}
         });
     }
 
@@ -663,13 +729,17 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         }
     }
 
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERM && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "مائیک کی اجازت مل گئی", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showAttachmentDialog() {
-        String[] options = {
-                "Photo (Gallery)",
-                "Video (Gallery)",
-                "Camera Photo",
-                "Record Audio"
-        };
+        String[] options = {"Photo (Gallery)", "Video (Gallery)", "Camera Photo", "Record Audio"};
         new AlertDialog.Builder(this)
                 .setTitle("Attach Media")
                 .setItems(options, (d, which) -> {
@@ -680,8 +750,15 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
                     } else if (which == 2) {
                         Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
                         try {
+                            File camDir = new File(getCacheDir(), "camera");
+                            if (!camDir.exists()) camDir.mkdirs();
+                            File photoFile = new File(camDir, "capture_" + System.currentTimeMillis() + ".jpg");
+                            pendingCameraUri = Uri.fromFile(photoFile);
+                            intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraUri);
+                            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
                             startActivityForResult(intent, REQ_CAPTURE_IMAGE);
                         } catch (Exception e) {
+                            pendingCameraUri = null;
                             Toast.makeText(this, "Camera unavailable", Toast.LENGTH_SHORT).show();
                         }
                     } else {
@@ -720,12 +797,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private void toggleLiveVoice() {
         ttsEnabled = !ttsEnabled;
         getPrefs().edit().putBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, ttsEnabled).apply();
-        if (voiceHelper != null) {
-            voiceHelper.setMuted(!ttsEnabled);
-        }
-        if (liveBtn != null) {
-            liveBtn.setText(ttsEnabled ? "Live" : "Mute");
-        }
+        if (voiceHelper != null) voiceHelper.setMuted(!ttsEnabled);
+        if (liveBtn != null) liveBtn.setText(ttsEnabled ? "Live" : "Mute");
     }
 
     private void sendMessageFlow() {
@@ -774,8 +847,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
                 sendBtn.setEnabled(true);
                 lastReply = finalReply;
                 addBubble("اے آئی", finalReply, false);
-                if (ttsEnabled && voiceHelper != null) {
-                    voiceHelper.speak(finalReply, lastSpokenLocaleTag);
+                if (ttsEnabled) {
+                    speakSafe(finalReply);
                 }
             });
         });
@@ -818,23 +891,14 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setPadding(0, dp(6), 0, 0);
 
-        TextView copyTv = makeActionLabel("Copy", () -> copyToClipboard("musa_msg", text));
-        actions.addView(copyTv);
-
-        TextView saveTv = makeActionLabel("Save", () -> {
+        actions.addView(makeActionLabel("Copy", () -> copyToClipboard("musa_msg", text)));
+        actions.addView(makeActionLabel("Save", () -> {
             bookmarks.add(sender + ": " + text);
             saveBookmarks();
             Toast.makeText(this, "Saved to bookmarks", Toast.LENGTH_SHORT).show();
-        });
-        actions.addView(saveTv);
-
+        }));
         if (!isUser) {
-            TextView speakTv = makeActionLabel("Speak", () -> {
-                if (voiceHelper != null) {
-                    voiceHelper.speak(text, lastSpokenLocaleTag);
-                }
-            });
-            actions.addView(speakTv);
+            actions.addView(makeActionLabel("Speak", () -> speakSafe(text)));
         }
 
         box.addView(actions);
@@ -865,6 +929,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
             attachmentChip.setText("Attached: " + type + "  ✕");
             attachmentChip.setVisibility(View.VISIBLE);
         }
+        adjustChatBottomPadding();
     }
 
     private void clearAttachment() {
@@ -874,38 +939,50 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
             attachmentChip.setVisibility(View.GONE);
             attachmentChip.setText("");
         }
+        adjustChatBottomPadding();
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != Activity.RESULT_OK || data == null) return;
+        if (resultCode != Activity.RESULT_OK) return;
 
-        if (requestCode == REQ_SPEECH) {
+        if (requestCode == REQ_SPEECH && data != null) {
             ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if (matches != null && !matches.isEmpty()) {
                 promptInput.setText(matches.get(0));
                 promptInput.setSelection(promptInput.getText().length());
                 sendMessageFlow();
             }
-        } else if (requestCode == REQ_PICK_IMAGE && data.getData() != null) {
+        } else if (requestCode == REQ_PICK_IMAGE && data != null && data.getData() != null) {
             setAttachment(data.getData(), "Image");
-        } else if (requestCode == REQ_PICK_VIDEO && data.getData() != null) {
+        } else if (requestCode == REQ_PICK_VIDEO && data != null && data.getData() != null) {
             setAttachment(data.getData(), "Video");
         } else if (requestCode == REQ_CAPTURE_IMAGE) {
-            Uri uri = data.getData();
-            if (uri == null && data.getExtras() != null) {
+            Uri uri = (data != null && data.getData() != null) ? data.getData() : pendingCameraUri;
+            if (uri == null && data != null && data.getExtras() != null) {
                 Object bmpObj = data.getExtras().get("data");
                 if (bmpObj instanceof Bitmap) {
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    ((Bitmap) bmpObj).compress(Bitmap.CompressFormat.JPEG, 85, baos);
-                    String path = MediaStore.Images.Media.insertImage(
-                            getContentResolver(), (Bitmap) bmpObj, "musa_cam_" + System.currentTimeMillis(), null);
-                    if (!TextUtils.isEmpty(path)) uri = Uri.parse(path);
+                    try {
+                        File camDir = new File(getCacheDir(), "camera");
+                        if (!camDir.exists()) camDir.mkdirs();
+                        File outFile = new File(camDir, "thumb_" + System.currentTimeMillis() + ".jpg");
+                        FileOutputStream fos = new FileOutputStream(outFile);
+                        ((Bitmap) bmpObj).compress(Bitmap.CompressFormat.JPEG, 100, fos);
+                        fos.flush();
+                        fos.close();
+                        uri = Uri.fromFile(outFile);
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
-            setAttachment(uri, "Camera Photo");
-        } else if (requestCode == REQ_RECORD_AUDIO && data.getData() != null) {
+            pendingCameraUri = null;
+            if (uri != null) {
+                setAttachment(uri, "Camera Photo");
+            } else {
+                Toast.makeText(this, "Camera photo cancelled", Toast.LENGTH_SHORT).show();
+            }
+        } else if (requestCode == REQ_RECORD_AUDIO && data != null && data.getData() != null) {
             setAttachment(data.getData(), "Audio");
         }
     }
@@ -953,9 +1030,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         String raw = prefs.getString(KEY_BOOKMARKS_JSON, "[]");
         try {
             JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                bookmarks.add(arr.optString(i, ""));
-            }
+            for (int i = 0; i < arr.length(); i++) bookmarks.add(arr.optString(i, ""));
         } catch (Throwable ignored) {
         }
     }
@@ -965,53 +1040,70 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     private String getSessionStatsJson() {
-        SharedPreferences prefs = getPrefs();
-        boolean hasKey = !TextUtils.isEmpty(GoldenControlPanel.resolveActiveApiKey(prefs));
-        boolean hasProxy = !TextUtils.isEmpty(prefs.getString(GoldenControlPanel.KEY_PROXY_URL, "").trim());
-        return "Mode: " + activeMode
-                + " | Net: " + (isNetworkAvailable() ? "Online" : "Offline")
-                + " | API: " + (hasKey ? "Ready" : "Missing")
-                + " | Proxy: " + (hasProxy ? "On" : "Off")
-                + " | Messages: " + chatHistory.size()
-                + " | Bookmarks: " + bookmarks.size()
-                + " | Lang: " + replyLanguageHint;
+        return UiSyncBridge.buildStatsText(this);
     }
 
-    private Button makeRoundBtn(String text, int bgColor, int textColor) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextColor(textColor);
-        b.setTextSize(12f);
-        b.setMinimumWidth(0);
-        b.setMinimumHeight(0);
-        b.setPadding(dp(10), dp(8), dp(10), dp(8));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(20));
-        gd.setColor(bgColor);
-        gd.setStroke(dp(1), GOLD_BORDER);
-        b.setBackground(gd);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
-        lp.leftMargin = dp(4);
-        b.setLayoutParams(lp);
-        return b;
-    }
+    @Override public MainActivity activity() { return this; }
+    @Override public SharedPreferences prefs() { return getPrefs(); }
+    @Override public LiveAppEngine.ThemePalette palette() { return currentPalette; }
+    @Override public String activeMode() { return activeMode; }
+    @Override public boolean isListeningVoice() { return isListeningVoice; }
+    @Override public boolean ttsEnabled() { return ttsEnabled; }
+    @Override public String replyLanguageHint() { return replyLanguageHint; }
+    @Override public int messageCount() { return chatHistory.size(); }
+    @Override public int bookmarkCount() { return bookmarks.size(); }
+    @Override public int trainingCount() { return trainingMeta.length(); }
 
-    private int dp(int value) {
+    @Override public int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
+
+    @Override public int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override public void onQuickChip(String label) { handleQuickChip(label); }
+    @Override public void onOpenToolsSheet() { showLiveToolsSheet(); }
+    @Override public void onOpenPanel() { openGoldenControlPanel(); }
+    @Override public void onToggleMic() { toggleVoiceRecordingAndReply(); }
+    @Override public void onSend() { sendMessageFlow(); }
+    @Override public void onToggleLive() { toggleLiveVoice(); }
+
+    @Override public void onSpeakLastReply() {
+        if (!TextUtils.isEmpty(lastReply)) {
+            speakSafe(lastReply);
+            Toast.makeText(this, "Speaking last reply", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override public void onClearAttachment() { clearAttachment(); }
+
+    @Override public void onDraftChanged(String text) {
+        getPrefs().edit().putString(KEY_DRAFT, text).apply();
+    }
+
+    @Override public void onComposerHeightChanged() { adjustChatBottomPadding(); }
 
     @Override
     public void onModeSelected(String mode) {
         activeMode = mode;
         getPrefs().edit().putString(TopBarSettingsHelper.KEY_MODE, mode).apply();
+        UiSyncBridge.refreshStatus(this, composerRefs);
         Toast.makeText(this, "Mode: " + mode, Toast.LENGTH_SHORT).show();
     }
 
     @Override
     public void onOpenSettingsPanel() {
         openGoldenControlPanel();
+    }
+
+    @Override
+    public void onOpenSection(String section) {
+        if ("panel".equalsIgnoreCase(section) || "settings".equalsIgnoreCase(section)) {
+            openGoldenControlPanel();
+        } else {
+            Toast.makeText(this, section, Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override
