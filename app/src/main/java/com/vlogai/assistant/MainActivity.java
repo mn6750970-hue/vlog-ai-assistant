@@ -1124,6 +1124,11 @@ public class MainActivity extends AppCompatActivity
         Toast.makeText(this, "New chat started", Toast.LENGTH_SHORT).show();
     }
 
+    @Override
+    public void onMenuClicked() {
+        showLiveToolsSheet();
+    }
+
     public void onClearChatRequested() {
         onNewChatClicked();
     }
