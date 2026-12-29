@@ -100,12 +100,13 @@ public class GeminiClient {
     }
 
     public static final String[] MODEL_CHAIN = new String[]{
+            AdminConfigClient.DEFAULT_MODEL,
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
             "gemini-2.0-flash"
     };
 
-    private static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    private static final String DEFAULT_MODEL = AdminConfigClient.DEFAULT_MODEL;
     private static final String GEMINI_ENDPOINT_TEMPLATE =
             "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
 
@@ -183,9 +184,13 @@ public class GeminiClient {
                 addUniqueKey(apiKeys, k);
             }
         }
-        modelChain.addAll(Arrays.asList(MODEL_CHAIN));
+        for (String m : MODEL_CHAIN) {
+            if (!TextUtils.isEmpty(m) && !modelChain.contains(m.trim())) {
+                modelChain.add(m.trim());
+            }
+        }
         if (model != null && !model.trim().isEmpty()) {
-            String cleanModel = model.trim();
+            String cleanModel = model.trim().replaceFirst("^models/", "");
             modelChain.remove(cleanModel);
             modelChain.add(0, cleanModel);
         }
@@ -201,17 +206,28 @@ public class GeminiClient {
 
     public static void linkApiKeyNow(Context context, String apiKey, String proxyUrl) {
         if (context == null) return;
-        SharedPreferences prefs = context.getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE);
-        SharedPreferences.Editor editor = prefs.edit();
-        if (apiKey != null && !apiKey.trim().isEmpty()) {
-            editor.putString("gemini_api_key", apiKey.trim());
+        String cleanKey = apiKey != null ? apiKey.trim() : "";
+        String cleanProxy = proxyUrl != null ? proxyUrl.trim() : "";
+
+        if (!cleanKey.isEmpty()) {
+            AdminConfigClient.setPrimaryApiKey(context, cleanKey);
         }
         if (proxyUrl != null) {
-            editor.putString("proxy_url", proxyUrl.trim());
+            AdminConfigClient.setProxyUrl(context, cleanProxy);
+        }
+
+        SharedPreferences prefs = context.getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (!cleanKey.isEmpty()) {
+            editor.putString("gemini_api_key", cleanKey);
+        }
+        if (proxyUrl != null) {
+            editor.putString("proxy_url", cleanProxy);
         }
         editor.apply();
 
-        GeminiClient client = new GeminiClient(apiKey, DEFAULT_MODEL, proxyUrl);
+        String model = AdminConfigClient.getModelName(context);
+        GeminiClient client = new GeminiClient(cleanKey, model, cleanProxy.isEmpty() ? null : cleanProxy);
         client.resetCooldowns();
         client.clearCache();
     }
@@ -221,15 +237,20 @@ public class GeminiClient {
             return "";
         }
         SharedPreferences prefs = context.getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE);
-        List<String> keys = collectKeysFromPrefs(prefs);
+        List<String> keys = collectKeysFromContextAndPrefs(context, prefs);
         if (keys.isEmpty()) {
             return "";
         }
 
-        String proxyUrl = readProxyUrl(prefs);
+        String proxyUrl = AdminConfigClient.getProxyUrl(context);
+        if (TextUtils.isEmpty(proxyUrl)) {
+            proxyUrl = readProxyUrl(prefs);
+        }
+        String model = AdminConfigClient.getModelName(context);
+
         GeminiClient client = new GeminiClient(
                 keys,
-                DEFAULT_MODEL,
+                model,
                 proxyUrl.isEmpty() ? null : proxyUrl
         );
 
@@ -311,24 +332,30 @@ public class GeminiClient {
         return "";
     }
 
-    private static List<String> collectKeysFromPrefs(SharedPreferences prefs) {
+    private static List<String> collectKeysFromContextAndPrefs(Context context, SharedPreferences prefs) {
         List<String> found = new ArrayList<>();
-        if (prefs == null) return found;
-
-        try {
-            addUniqueKey(found, GoldenControlPanel.resolveActiveApiKey(prefs));
-        } catch (Throwable ignored) {
+        if (context != null) {
+            addUniqueKey(found, AdminConfigClient.getActiveApiKey(context));
+            addUniqueKey(found, AdminConfigClient.getPrimaryApiKey(context));
+            for (int slot = 2; slot <= 4; slot++) {
+                addUniqueKey(found, AdminConfigClient.getBackupKey(context, slot));
+            }
         }
-
-        Map<String, ?> all = prefs.getAll();
-        if (all != null) {
-            for (Map.Entry<String, ?> entry : all.entrySet()) {
-                String keyName = entry.getKey() != null ? entry.getKey().toLowerCase(Locale.ROOT) : "";
-                Object val = entry.getValue();
-                if (val instanceof String && (keyName.contains("api") || keyName.contains("key") || keyName.contains("gemini"))) {
-                    String s = ((String) val).trim();
-                    if (s.startsWith("AIza") && s.length() >= 25) {
-                        addUniqueKey(found, s);
+        if (prefs != null) {
+            try {
+                addUniqueKey(found, GoldenControlPanel.resolveActiveApiKey(prefs));
+            } catch (Throwable ignored) {
+            }
+            Map<String, ?> all = prefs.getAll();
+            if (all != null) {
+                for (Map.Entry<String, ?> entry : all.entrySet()) {
+                    String keyName = entry.getKey() != null ? entry.getKey().toLowerCase(Locale.ROOT) : "";
+                    Object val = entry.getValue();
+                    if (val instanceof String && (keyName.contains("api") || keyName.contains("key") || keyName.contains("gemini"))) {
+                        String s = ((String) val).trim();
+                        if (s.startsWith("AIza") && s.length() >= 25) {
+                            addUniqueKey(found, s);
+                        }
                     }
                 }
             }
@@ -375,9 +402,9 @@ public class GeminiClient {
         }
         executor.execute(() -> {
             try {
-                String reply = callGeminiHttp(DEFAULT_MODEL, cleanKey, customEndpointUrl, "Reply with OK");
+                String reply = callGeminiHttp(activeModel, cleanKey, customEndpointUrl, "Reply with OK");
                 if (!TextUtils.isEmpty(reply)) {
-                    if (callback != null) callback.onResult(true, "Connected (" + DEFAULT_MODEL + ")");
+                    if (callback != null) callback.onResult(true, "Connected (" + activeModel + ")");
                 } else {
                     if (callback != null) callback.onResult(false, "Empty response");
                 }
@@ -390,9 +417,22 @@ public class GeminiClient {
 
     // --- Routing, Cooldown, Cache, Guard & Persona Helpers ---
 
+    public synchronized void syncFromContext(Context context) {
+        if (context == null) return;
+        List<String> keys = collectKeysFromContextAndPrefs(
+                context,
+                context.getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE)
+        );
+        setApiKeys(keys);
+        String model = AdminConfigClient.getModelName(context);
+        if (!TextUtils.isEmpty(model)) {
+            setModelChain(Arrays.asList(model, DEFAULT_MODEL));
+        }
+    }
+
     public synchronized void syncFromPrefs(SharedPreferences prefs) {
         if (prefs == null) return;
-        List<String> keys = collectKeysFromPrefs(prefs);
+        List<String> keys = collectKeysFromContextAndPrefs(null, prefs);
         setApiKeys(keys);
         String proxy = readProxyUrl(prefs);
         if (!TextUtils.isEmpty(proxy)) {
@@ -443,7 +483,7 @@ public class GeminiClient {
         if (models != null) {
             for (String m : models) {
                 if (m != null && !m.trim().isEmpty()) {
-                    String clean = m.trim();
+                    String clean = m.trim().replaceFirst("^models/", "");
                     if (!modelChain.contains(clean)) {
                         modelChain.add(clean);
                     }
@@ -980,43 +1020,45 @@ public class GeminiClient {
         return activeModel + "|" + (directMode ? "1" : "0") + "|" + prompt.trim();
     }
 
-    private synchronized boolean isCoolingDown(Map<String, Long> map, String id) {
-        Long until = map.get(id);
+    private synchronized boolean isCoolingDown(Map<String, Long> map, String key) {
+        Long until = map.get(key);
         if (until == null) return false;
         if (until <= System.currentTimeMillis()) {
-            map.remove(id);
+            map.remove(key);
             return false;
         }
         return true;
     }
 
-    private synchronized void setCooldown(Map<String, Long> map, String id) {
-        map.put(id, System.currentTimeMillis() + cooldownDurationMs);
+    private synchronized void setCooldown(Map<String, Long> map, String key) {
+        map.put(key, System.currentTimeMillis() + cooldownDurationMs);
     }
 
     private String callGeminiHttp(String model, String apiKey, String endpointOverride, String prompt) throws Exception {
-        String baseUrl = !TextUtils.isEmpty(endpointOverride)
-                ? endpointOverride
-                : String.format(Locale.US, GEMINI_ENDPOINT_TEMPLATE, model);
-
-        if (baseUrl.contains("{model}")) {
-            baseUrl = baseUrl.replace("{model}", model);
-        }
-        String fullUrl;
-        if (baseUrl.contains("generateContent")) {
-            String sep = baseUrl.contains("?") ? "&" : "?";
-            fullUrl = baseUrl + sep + "key=" + URLEncoder.encode(apiKey, "UTF-8");
+        String cleanModel = (model == null || model.trim().isEmpty())
+                ? DEFAULT_MODEL
+                : model.trim().replaceFirst("^models/", "");
+        String targetUrl;
+        if (!TextUtils.isEmpty(endpointOverride)) {
+            targetUrl = endpointOverride.contains("%s")
+                    ? String.format(Locale.US, endpointOverride, cleanModel)
+                    : endpointOverride;
         } else {
-            String trimmed = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-            fullUrl = trimmed + "/v1beta/models/" + model + ":generateContent?key=" + URLEncoder.encode(apiKey, "UTF-8");
+            targetUrl = String.format(Locale.US, GEMINI_ENDPOINT_TEMPLATE, cleanModel)
+                    + "?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8.name());
         }
 
         JSONObject payload = new JSONObject();
-        payload.put("systemInstruction", new JSONObject()
-                .put("parts", new JSONArray().put(new JSONObject().put("text", systemInstruction))));
+        JSONObject sysInst = new JSONObject()
+                .put("parts", new JSONArray().put(new JSONObject().put("text", systemInstruction)));
+        payload.put("system_instruction", sysInst);
 
         JSONArray contents = new JSONArray();
-        for (TrainingExample turn : conversationHistory) {
+        List<TrainingExample> historySnapshot;
+        synchronized (this) {
+            historySnapshot = new ArrayList<>(conversationHistory);
+        }
+        for (TrainingExample turn : historySnapshot) {
             contents.put(new JSONObject()
                     .put("role", "user")
                     .put("parts", new JSONArray().put(new JSONObject().put("text", turn.userInput))));
@@ -1033,68 +1075,72 @@ public class GeminiClient {
                 .put("temperature", temperature)
                 .put("maxOutputTokens", maxOutputTokens));
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(fullUrl).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(connectTimeoutMs);
-        conn.setReadTimeout(readTimeoutMs);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-        conn.setRequestProperty("x-goog-api-key", apiKey);
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(targetUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            if (!TextUtils.isEmpty(endpointOverride)) {
+                conn.setRequestProperty("x-goog-api-key", apiKey);
+            }
 
-        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body);
-            os.flush();
-        }
+            byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bodyBytes);
+            }
 
-        int code = conn.getResponseCode();
-        InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-        StringBuilder sb = new StringBuilder();
-        if (stream != null) {
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line);
+            int code = conn.getResponseCode();
+            InputStream stream = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            StringBuilder sb = new StringBuilder();
+            if (stream != null) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line);
+                    }
                 }
             }
-        }
-        conn.disconnect();
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code + ": " + sb);
+            }
 
-        String raw = sb.toString();
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + ": " + raw);
-        }
+            JSONObject resp = new JSONObject(sb.toString());
+            JSONArray candidates = resp.optJSONArray("candidates");
+            if (candidates == null || candidates.length() == 0) {
+                throw new Exception("No candidates returned");
+            }
+            JSONObject first = candidates.optJSONObject(0);
+            if (first == null) {
+                throw new Exception("Empty candidate");
+            }
 
-        return extractTextFromGeminiResponse(raw);
-    }
-
-    private static String extractTextFromGeminiResponse(String raw) throws Exception {
-        JSONObject resp = new JSONObject(raw);
-        JSONArray candidates = resp.optJSONArray("candidates");
-        if (candidates == null || candidates.length() == 0) {
-            JSONObject promptFeedback = resp.optJSONObject("promptFeedback");
-            String blockReason = promptFeedback != null ? promptFeedback.optString("blockReason", "") : "";
-            throw new Exception(TextUtils.isEmpty(blockReason) ? "Empty candidates" : "Blocked: " + blockReason);
-        }
-        JSONObject first = candidates.getJSONObject(0);
-        String finishReason = first.optString("finishReason", "");
-        JSONObject content = first.optJSONObject("content");
-        if (content == null) {
-            throw new Exception(TextUtils.isEmpty(finishReason) ? "Missing content" : "Finish: " + finishReason);
-        }
-        JSONArray parts = content.optJSONArray("parts");
-        if (parts == null || parts.length() == 0) {
-            throw new Exception(TextUtils.isEmpty(finishReason) ? "Missing parts" : "Finish: " + finishReason);
-        }
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < parts.length(); i++) {
-            JSONObject part = parts.optJSONObject(i);
-            String t = part != null ? part.optString("text", "") : "";
-            if (!t.isEmpty()) {
-                if (out.length() > 0) out.append('\n');
-                out.append(t);
+            String finishReason = first.optString("finishReason", "");
+            JSONObject content = first.optJSONObject("content");
+            if (content == null) {
+                throw new Exception(TextUtils.isEmpty(finishReason) ? "Missing content" : "Finish: " + finishReason);
+            }
+            JSONArray parts = content.optJSONArray("parts");
+            if (parts == null || parts.length() == 0) {
+                throw new Exception(TextUtils.isEmpty(finishReason) ? "Missing parts" : "Finish: " + finishReason);
+            }
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject part = parts.optJSONObject(i);
+                String t = part != null ? part.optString("text", "") : "";
+                if (!t.isEmpty()) {
+                    if (out.length() > 0) out.append('\n');
+                    out.append(t);
+                }
+            }
+            return out.toString().trim();
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
             }
         }
-        return out.toString().trim();
     }
 }
