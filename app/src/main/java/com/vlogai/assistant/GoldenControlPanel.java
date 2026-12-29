@@ -34,6 +34,7 @@ public final class GoldenControlPanel {
     public static final String KEY_HINT_LABEL = "hint_label";
     public static final String KEY_COMPOSER_HINT = "composer_hint";
     public static final String KEY_HEADER_BRAND = "header_brand";
+    public static final String KEY_SPLASH_BADGE = "splash_badge";
     public static final String KEY_THEME = "theme";
     public static final String KEY_AUTO_VOICE = "auto_voice";
     public static final String KEY_VOICE_CLEAN = "voice_clean_output";
