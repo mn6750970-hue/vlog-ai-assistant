@@ -1085,14 +1085,17 @@ public class MainActivity extends AppCompatActivity
     @Override public void onComposerHeightChanged() { adjustChatBottomPadding(); }
 
     @Override
-    public void onModeSelected(String mode) {
+    public void onModeChanged(String mode) {
         activeMode = mode;
         getPrefs().edit().putString(TopBarSettingsHelper.KEY_MODE, mode).apply();
         UiSyncBridge.refreshStatus(this, composerRefs);
         Toast.makeText(this, "Mode: " + mode, Toast.LENGTH_SHORT).show();
     }
 
-    @Override
+    public void onModeSelected(String mode) {
+        onModeChanged(mode);
+    }
+
     public void onOpenSettingsPanel() {
         openGoldenControlPanel();
     }
@@ -1111,7 +1114,6 @@ public class MainActivity extends AppCompatActivity
         syncLiveEngineState();
     }
 
-    @Override
     public void onClearChatRequested() {
         chatMessages.removeAllViews();
         chatHistory.clear();
