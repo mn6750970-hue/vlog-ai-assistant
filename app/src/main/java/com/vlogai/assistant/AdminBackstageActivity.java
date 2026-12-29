@@ -38,8 +38,6 @@ import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -125,15 +123,20 @@ public class AdminBackstageActivity extends AppCompatActivity {
                         ? new ArrayList<>(cached.trainingSamples)
                         : new ArrayList<>(adminClient.getTrainingSamples());
 
+        String initialProxy = AdminConfigClient.getProxyUrl(this);
+        if (initialProxy.isEmpty() && cached != null) {
+            initialProxy = cached.proxyUrl;
+        }
+
         currentConfig = cached != null
                 ? new AdminConfigClient.Config(
-                        cached.proxyUrl,
+                        initialProxy,
                         cached.ttsEnabled,
                         cached.activeProfile,
                         cached.trainingUrl,
                         cached.trainingPrompt,
                         initialSamples)
-                : new AdminConfigClient.Config("", true, "default", configUrl, "", initialSamples);
+                : new AdminConfigClient.Config(initialProxy, true, "default", configUrl, "", initialSamples);
 
         if (configUrl.isEmpty() && currentConfig.trainingUrl != null && !currentConfig.trainingUrl.isEmpty()) {
             configUrl = currentConfig.trainingUrl;
@@ -161,6 +164,18 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 geminiKeys[i] = parts[i].trim();
             }
         }
+
+        // Sync with AdminConfigClient single source of truth
+        String primary = AdminConfigClient.getPrimaryApiKey(this);
+        if (!primary.isEmpty() && geminiKeys[0].isEmpty()) {
+            geminiKeys[0] = primary;
+        }
+        for (int slot = 2; slot <= 4; slot++) {
+            String backup = AdminConfigClient.getBackupKey(this, slot);
+            if (!backup.isEmpty() && geminiKeys[slot - 1].isEmpty()) {
+                geminiKeys[slot - 1] = backup;
+            }
+        }
     }
 
     private void savePrefs() {
@@ -174,6 +189,19 @@ public class AdminBackstageActivity extends AppCompatActivity {
                 .putInt(KEY_ACTIVE_IDX, activeKeyIndex)
                 .putBoolean(KEY_AUTO_LOG_QA, autoLogQaToDataset)
                 .apply();
+
+        // Push to AdminConfigClient unified storage
+        String activeKey = safeKey(activeKeyIndex);
+        if (!activeKey.isEmpty()) {
+            AdminConfigClient.setPrimaryApiKey(this, activeKey);
+        } else if (!safeKey(0).isEmpty()) {
+            AdminConfigClient.setPrimaryApiKey(this, safeKey(0));
+        }
+        for (int i = 1; i < 4; i++) {
+            if (!safeKey(i).isEmpty()) {
+                AdminConfigClient.setBackupKey(this, i + 1, safeKey(i));
+            }
+        }
     }
 
     private int clampKeyIndex(int idx) {
@@ -431,8 +459,12 @@ public class AdminBackstageActivity extends AppCompatActivity {
             String tPrompt,
             List<AdminConfigClient.TrainingSample> samples
     ) {
+        String cleanProxy = proxy != null ? proxy.trim() : "";
+        AdminConfigClient.setProxyUrl(this, cleanProxy);
+        AdminConfigClient.setAutoTtsEnabled(this, ttsOn);
+
         currentConfig = new AdminConfigClient.Config(
-                proxy, ttsOn, profile, tUrl, tPrompt, new ArrayList<>(samples)
+                cleanProxy, ttsOn, profile, tUrl, tPrompt, new ArrayList<>(samples)
         );
         adminClient.saveLocalConfig(this, currentConfig);
         updateSummary();
@@ -602,7 +634,7 @@ public class AdminBackstageActivity extends AppCompatActivity {
             Toast.makeText(this, "سوال لکھیں یا بولیں", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (countSavedKeys() == 0) {
+        if (countSavedKeys() == 0 && !AdminConfigClient.hasValidKey(this)) {
             openGeminiKeyDialog();
             Toast.makeText(this, "پہلے کم از کم ایک Gemini API Key سیو کریں", Toast.LENGTH_SHORT).show();
             return;
@@ -635,12 +667,26 @@ public class AdminBackstageActivity extends AppCompatActivity {
             }
         }
         if (keyIdx == -1) {
-            appendLog("کوئی Gemini API Key موجود نہیں۔");
+            String fallbackKey = AdminConfigClient.getActiveApiKey(this);
+            if (fallbackKey.isEmpty()) {
+                appendLog("کوئی Gemini API Key موجود نہیں۔");
+                return;
+            }
+            sendWithClient(fallbackKey, 0, urduPrompt, originalPrompt);
             return;
         }
 
-        final int usedIdx = keyIdx;
-        invokeGeminiClient(safeKey(usedIdx), currentConfig.proxyUrl, urduPrompt, new GeminiClient.ResponseCallback() {
+        sendWithClient(safeKey(keyIdx), keyIdx, urduPrompt, originalPrompt);
+    }
+
+    private void sendWithClient(String apiKey, int usedIdx, String urduPrompt, String originalPrompt) {
+        String proxy = AdminConfigClient.getProxyUrl(this);
+        if (proxy.isEmpty()) proxy = currentConfig.proxyUrl;
+        String model = AdminConfigClient.getModelName(this);
+
+        GeminiClient client = new GeminiClient(apiKey, model, proxy.isEmpty() ? null : proxy);
+        client.setSystemInstruction("ہمیشہ سادہ اور واضح اردو میں جواب دیں۔");
+        client.sendMessage(urduPrompt, new GeminiClient.ResponseCallback() {
             @Override
             public void onSuccess(String reply) {
                 runOnUiThread(() -> {
@@ -663,47 +709,10 @@ public class AdminBackstageActivity extends AppCompatActivity {
             public void onError(String error) {
                 runOnUiThread(() -> {
                     recordAudit("KEY #" + (usedIdx + 1) + " ERR: " + error);
-                    askGeminiWithFallback(urduPrompt, originalPrompt, (usedIdx + 1) % 4, attempts + 1);
+                    askGeminiWithFallback(urduPrompt, originalPrompt, (usedIdx + 1) % 4, usedIdx + 1);
                 });
             }
         });
-    }
-
-    private void invokeGeminiClient(String apiKey, String proxyUrl, String prompt, GeminiClient.ResponseCallback cb) {
-        try {
-            Object client = createClientInstance(apiKey, proxyUrl);
-            for (Method m : GeminiClient.class.getMethods()) {
-                if (!m.getName().equals("ask")) continue;
-                Class<?>[] params = m.getParameterTypes();
-                if (params.length == 4 && params[0] == String.class && params[1] == String.class && params[2] == String.class) {
-                    m.invoke(client, apiKey, proxyUrl, prompt, cb);
-                    return;
-                }
-                if (params.length == 2 && params[0] == String.class) {
-                    m.invoke(client, prompt, cb);
-                    return;
-                }
-            }
-            cb.onError("Compatible GeminiClient.ask() method not found.");
-        } catch (Exception e) {
-            cb.onError(e.getMessage() != null ? e.getMessage() : "GeminiClient call failed");
-        }
-    }
-
-    private Object createClientInstance(String apiKey, String proxyUrl) throws Exception {
-        for (Constructor<?> c : GeminiClient.class.getConstructors()) {
-            Class<?>[] p = c.getParameterTypes();
-            if (p.length == 3 && p[0] == String.class && p[1] == String.class && p[2] == String.class) {
-                return c.newInstance(apiKey, proxyUrl, "gemini-2.0-flash");
-            }
-        }
-        for (Constructor<?> c : GeminiClient.class.getConstructors()) {
-            Class<?>[] p = c.getParameterTypes();
-            if (p.length == 1 && p[0] == String.class) {
-                return c.newInstance(apiKey);
-            }
-        }
-        return GeminiClient.class.getDeclaredConstructor().newInstance();
     }
 
     private void addTile(GridLayout grid, String label, String glyph, String hexColor, Runnable action) {
@@ -980,7 +989,9 @@ public class AdminBackstageActivity extends AppCompatActivity {
         if (summaryText != null) {
             int saved = countSavedKeys();
             String keyState = saved == 0 ? "Missing" : "Key #" + (activeKeyIndex + 1) + " (" + saved + "/4)";
+            String model = AdminConfigClient.getModelName(this);
             summaryText.setText("Profile: " + currentConfig.activeProfile
+                    + " | Model: " + model
                     + " | TTS: " + (currentConfig.ttsEnabled ? "ON" : "OFF")
                     + " | Keys: " + keyState
                     + " | AutoLog: " + (autoLogQaToDataset ? "ON" : "OFF")
@@ -1004,6 +1015,9 @@ public class AdminBackstageActivity extends AppCompatActivity {
         if (tts != null) {
             tts.stop();
             tts.shutdown();
+        }
+        if (adminClient != null) {
+            adminClient.shutdown();
         }
         super.onDestroy();
     }
