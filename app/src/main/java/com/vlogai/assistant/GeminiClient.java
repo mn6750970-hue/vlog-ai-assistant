@@ -1,5 +1,9 @@
 package com.vlogai.assistant;
 
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.TextUtils;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -10,6 +14,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,6 +34,16 @@ public class GeminiClient {
     public interface ResponseCallback {
         void onSuccess(String replyText);
         void onError(String errorMessage);
+    }
+
+    public interface StreamCallback {
+        void onChunk(String chunkText);
+        void onComplete(String fullReply);
+        void onError(String errorMessage);
+    }
+
+    public interface KeyTestCallback {
+        void onResult(boolean ok, String detail);
     }
 
     public enum TaskIntent {
@@ -60,11 +75,11 @@ public class GeminiClient {
         public final List<TrainingExample> examples;
 
         public TrainingProfile(
-            String name,
-            String systemInstruction,
-            double temperature,
-            int maxOutputTokens,
-            List<TrainingExample> examples
+                String name,
+                String systemInstruction,
+                double temperature,
+                int maxOutputTokens,
+                List<TrainingExample> examples
         ) {
             this.name = name;
             this.systemInstruction = systemInstruction;
@@ -85,21 +100,21 @@ public class GeminiClient {
     }
 
     public static final String[] MODEL_CHAIN = new String[]{
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash"
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash"
     };
 
     private static final String DEFAULT_MODEL = "gemini-2.5-flash";
     private static final String GEMINI_ENDPOINT_TEMPLATE =
-        "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
+            "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
 
     private static final String DEFAULT_SYSTEM_INSTRUCTION =
-        "You are Musa, a direct, natural female-voiced AI assistant inside Vlog AI Assistant. "
-        + "Answer every question straight and concisely first, with no filler, no lecturing, and no disclaimers. "
-        + "Detect and match the user's language and script naturally (Urdu, Saraiki, Pashto, Roman, or English). "
-        + "Ask a brief, warm well-being check only when natural in conversation. "
-        + "Only refuse in one short, neutral sentence if a request is genuinely unsafe or illegal.";
+            "You are Musa, a direct, natural AI assistant inside Vlog AI Assistant. "
+                    + "Answer every question straight and concisely first, with no filler, no lecturing, and no disclaimers. "
+                    + "Detect and match the user's language and script naturally (Urdu, Saraiki, Pashto, Roman, or English). "
+                    + "Ask a brief, warm well-being check only when natural in conversation. "
+                    + "Only refuse in one short, neutral sentence if a request is genuinely unsafe or illegal.";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final List<String> apiKeys = new ArrayList<>();
@@ -108,6 +123,7 @@ public class GeminiClient {
 
     private final Map<String, Long> keyCooldownUntilMs = new HashMap<>();
     private final Map<String, Long> modelCooldownUntilMs = new HashMap<>();
+    private final Map<String, String> keyLastError = new HashMap<>();
     private final Set<String> inFlightKeys = new HashSet<>();
     private final Map<String, CacheEntry> responseCache = new LinkedHashMap<String, CacheEntry>(64, 0.75f, true) {
         @Override
@@ -153,20 +169,18 @@ public class GeminiClient {
 
     public GeminiClient(String apiKey, String model, String endpointUrl) {
         this(
-            apiKey != null && !apiKey.trim().isEmpty()
-                ? Collections.singletonList(apiKey.trim())
-                : Collections.emptyList(),
-            model,
-            endpointUrl
+                apiKey != null && !apiKey.trim().isEmpty()
+                        ? Collections.singletonList(apiKey.trim())
+                        : Collections.emptyList(),
+                model,
+                endpointUrl
         );
     }
 
     public GeminiClient(List<String> keys, String model, String endpointUrl) {
         if (keys != null) {
             for (String k : keys) {
-                if (k != null && !k.trim().isEmpty()) {
-                    apiKeys.add(k.trim());
-                }
+                addUniqueKey(apiKeys, k);
             }
         }
         modelChain.addAll(Arrays.asList(MODEL_CHAIN));
@@ -177,23 +191,232 @@ public class GeminiClient {
         }
         this.activeModel = modelChain.isEmpty() ? DEFAULT_MODEL : modelChain.get(0);
         this.customEndpointUrl = (endpointUrl != null && !endpointUrl.trim().isEmpty())
-            ? endpointUrl.trim()
-            : null;
+                ? endpointUrl.trim()
+                : null;
         this.systemInstruction = DEFAULT_SYSTEM_INSTRUCTION;
         loadDefaultTrainingExamples();
     }
 
+    // --- Direct Entry Points for MainActivity ---
+
+    public static String ask(Context context, String prompt, String mode, String langHint) {
+        if (context == null || prompt == null || prompt.trim().isEmpty()) {
+            return "";
+        }
+        SharedPreferences prefs = context.getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE);
+        List<String> keys = collectKeysFromPrefs(prefs);
+        if (keys.isEmpty()) {
+            return "";
+        }
+
+        String proxyUrl = readPrefsString(prefs, GoldenControlPanel.KEY_PROXY_URL);
+        GeminiClient client = new GeminiClient(
+                keys,
+                DEFAULT_MODEL,
+                proxyUrl.isEmpty() ? null : proxyUrl
+        );
+
+        String lang = (!TextUtils.isEmpty(langHint) && !"Auto".equalsIgnoreCase(langHint.trim()))
+                ? langHint.trim()
+                : detectLanguage(prompt);
+        TaskIntent intent = classifyIntent(prompt);
+        client.configureForIntent(intent);
+
+        String instruction = buildLanguageInstruction(lang, true, intent);
+        if (!TextUtils.isEmpty(mode)) {
+            instruction = instruction + " Active mode: " + mode.trim() + ".";
+        }
+        client.setSystemInstruction(instruction);
+
+        String firstTry = client.askBlocking(prompt, 45000L);
+        if (TextUtils.isEmpty(firstTry) || firstTry.startsWith("API Error:")) {
+            client.resetCooldowns();
+            client.clearCache();
+            String retryTry = client.askBlocking(prompt, 45000L);
+            if (!TextUtils.isEmpty(retryTry)) {
+                return retryTry;
+            }
+        }
+        return firstTry;
+    }
+
+    public String askBlocking(String prompt, long timeoutMs) {
+        final String[] result = new String[]{""};
+        final Object lock = new Object();
+        final boolean[] done = new boolean[]{false};
+
+        sendMessage(prompt, new ResponseCallback() {
+            @Override
+            public void onSuccess(String replyText) {
+                synchronized (lock) {
+                    result[0] = replyText != null ? replyText : "";
+                    done[0] = true;
+                    lock.notifyAll();
+                }
+            }
+
+            @Override
+            public void onError(String errorMessage) {
+                synchronized (lock) {
+                    result[0] = "API Error: " + (errorMessage != null ? errorMessage : "Request failed");
+                    done[0] = true;
+                    lock.notifyAll();
+                }
+            }
+        });
+
+        synchronized (lock) {
+            long deadline = System.currentTimeMillis() + Math.max(5000L, timeoutMs);
+            while (!done[0] && System.currentTimeMillis() < deadline) {
+                try {
+                    lock.wait(400L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        return result[0];
+    }
+
+    private static String readPrefsString(SharedPreferences prefs, String key) {
+        if (prefs == null || TextUtils.isEmpty(key)) return "";
+        try {
+            String val = prefs.getString(key, "");
+            return val != null ? val.trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static List<String> collectKeysFromPrefs(SharedPreferences prefs) {
+        List<String> found = new ArrayList<>();
+        if (prefs == null) return found;
+
+        try {
+            addUniqueKey(found, GoldenControlPanel.resolveActiveApiKey(prefs));
+        } catch (Throwable ignored) {
+        }
+
+        String[] candidateKeys = new String[]{
+                GoldenControlPanel.KEY_API_KEY,
+                GoldenControlPanel.KEY_API_KEY_2,
+                GoldenControlPanel.KEY_API_KEY_3,
+                GoldenControlPanel.KEY_API_KEY_4
+        };
+        for (String k : candidateKeys) {
+            addUniqueKey(found, readPrefsString(prefs, k));
+        }
+
+        Map<String, ?> all = prefs.getAll();
+        if (all != null) {
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
+                String keyName = entry.getKey() != null ? entry.getKey().toLowerCase(Locale.ROOT) : "";
+                Object val = entry.getValue();
+                if (val instanceof String && (keyName.contains("api") || keyName.contains("key") || keyName.contains("gemini"))) {
+                    String s = ((String) val).trim();
+                    if (s.startsWith("AIza") && s.length() >= 25) {
+                        addUniqueKey(found, s);
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    private static void addUniqueKey(List<String> list, String raw) {
+        if (raw == null) return;
+        String clean = raw.trim();
+        if (clean.isEmpty()) return;
+        if (!list.contains(clean)) {
+            list.add(clean);
+        }
+    }
+
+    // --- Key Management & Live Test ---
+
+    public synchronized void promoteKeyToPrimary(String key) {
+        if (TextUtils.isEmpty(key)) return;
+        String clean = key.trim();
+        apiKeys.remove(clean);
+        apiKeys.add(0, clean);
+        keyCooldownUntilMs.remove(clean);
+        keyCursor = 0;
+    }
+
+    public synchronized String getBestAvailableKey() {
+        if (apiKeys.isEmpty()) return "";
+        for (int i = 0; i < apiKeys.size(); i++) {
+            String k = apiKeys.get((keyCursor + i) % apiKeys.size());
+            if (!isCoolingDown(keyCooldownUntilMs, k)) {
+                return k;
+            }
+        }
+        return apiKeys.get(0);
+    }
+
+    public void testApiKeyLive(String apiKey, KeyTestCallback callback) {
+        final String cleanKey = apiKey != null ? apiKey.trim() : "";
+        if (cleanKey.isEmpty()) {
+            if (callback != null) callback.onResult(false, "API key is empty");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                String reply = callGeminiHttp(DEFAULT_MODEL, cleanKey, customEndpointUrl, "Reply with OK");
+                if (!TextUtils.isEmpty(reply)) {
+                    if (callback != null) callback.onResult(true, "Connected (" + DEFAULT_MODEL + ")");
+                } else {
+                    if (callback != null) callback.onResult(false, "Empty response");
+                }
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                if (callback != null) callback.onResult(false, msg);
+            }
+        });
+    }
+
     // --- Routing, Cooldown, Cache, Guard & Persona Helpers ---
+
+    public synchronized void syncFromPrefs(SharedPreferences prefs) {
+        if (prefs == null) return;
+        List<String> keys = collectKeysFromPrefs(prefs);
+        setApiKeys(keys);
+        String proxy = readPrefsString(prefs, GoldenControlPanel.KEY_PROXY_URL);
+        if (!TextUtils.isEmpty(proxy)) {
+            resetCooldowns();
+        }
+    }
+
+    public synchronized void configureForIntent(TaskIntent intent) {
+        if (intent == null) return;
+        switch (intent) {
+            case CODE_FIX:
+                setGenerationConfig(0.2, 2048);
+                break;
+            case SUMMARIZE:
+                setGenerationConfig(0.3, 768);
+                break;
+            case TRANSLATE:
+                setGenerationConfig(0.3, 1024);
+                break;
+            case CHAT_CHECKIN:
+                setGenerationConfig(0.75, 512);
+                break;
+            default:
+                setGenerationConfig(0.5, 1024);
+                break;
+        }
+    }
 
     public synchronized void setApiKeys(List<String> keys) {
         apiKeys.clear();
         keyCooldownUntilMs.clear();
+        keyLastError.clear();
         keyCursor = 0;
         if (keys == null) return;
         for (String k : keys) {
-            if (k != null && !k.trim().isEmpty()) {
-                apiKeys.add(k.trim());
-            }
+            addUniqueKey(apiKeys, k);
         }
     }
 
@@ -263,6 +486,12 @@ public class GeminiClient {
         if (cmd.equals("/status") || cmd.equals("/metrics")) {
             return getMetricsJson();
         }
+        if (cmd.equals("/keys")) {
+            return getKeyHealthReport();
+        }
+        if (cmd.equals("/diag")) {
+            return getDiagnosticsSummary();
+        }
         if (cmd.equals("/clear")) {
             clearHistory();
             clearCache();
@@ -273,7 +502,7 @@ public class GeminiClient {
             return "Key and model cooldowns reset.";
         }
         if (cmd.equals("/help")) {
-            return "Commands: /status, /metrics, /clear, /reset-keys, /translate, /code, /summary";
+            return "Commands: /status, /metrics, /keys, /diag, /clear, /reset-keys, /translate, /code, /summary";
         }
         return null;
     }
@@ -285,14 +514,14 @@ public class GeminiClient {
             return TaskIntent.TRANSLATE;
         }
         if (lower.startsWith("/code") || lower.contains("stacktrace") || lower.contains("gradle")
-            || lower.contains("exception") || lower.contains("java")) {
+                || lower.contains("exception") || lower.contains("java")) {
             return TaskIntent.CODE_FIX;
         }
         if (lower.startsWith("/summary") || lower.contains("summarize") || lower.contains("khulasa")) {
             return TaskIntent.SUMMARIZE;
         }
         if (lower.contains("kya hal") || lower.contains("kaise ho") || lower.contains("kiven ho")
-            || lower.contains("څنګه") || lower.contains("حال احوال")) {
+                || lower.contains("څنګه") || lower.contains("حال احوال")) {
             return TaskIntent.CHAT_CHECKIN;
         }
         return TaskIntent.DIRECT_ANSWER;
@@ -320,6 +549,13 @@ public class GeminiClient {
             return "Urdu";
         }
         return "English";
+    }
+
+    private static boolean containsAny(String hay, String... needles) {
+        for (String n : needles) {
+            if (hay.contains(n)) return true;
+        }
+        return false;
     }
 
     public static String buildLanguageInstruction(String language, boolean direct, TaskIntent intent) {
@@ -350,8 +586,8 @@ public class GeminiClient {
                 break;
             default:
                 intentRule = direct
-                    ? "Give the direct answer immediately without filler, disclaimers, or lecturing."
-                    : "Give a clear, helpful response.";
+                        ? "Give the direct answer immediately without filler, disclaimers, or lecturing."
+                        : "Give a clear, helpful response.";
                 break;
         }
         return langRule + " " + intentRule;
@@ -360,68 +596,79 @@ public class GeminiClient {
     public static String cleanForVoice(String text) {
         if (text == null) return "";
         return text
-            .replaceAll("```[\\s\\S]*?```", " ")
-            .replaceAll("[*_#`~>]+", " ")
-            .replaceAll("\\s+", " ")
-            .trim();
+                .replaceAll("```[\\s\\S]*?```", " ")
+                .replaceAll("[*_#`~>]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
-    public static List<String> splitForVoiceChunks(String text, int maxCharsPerChunk) {
-        List<String> chunks = new ArrayList<>();
-        if (text == null || text.trim().isEmpty()) return chunks;
-        int limit = Math.max(80, maxCharsPerChunk);
-        String clean = cleanForVoice(text);
-        String[] sentences = clean.split("(?<=[.!?۔؟])\\s+");
-        StringBuilder current = new StringBuilder();
-        for (String s : sentences) {
-            if (current.length() + s.length() + 1 > limit && current.length() > 0) {
-                chunks.add(current.toString().trim());
-                current.setLength(0);
+    public synchronized String getKeyHealthReport() {
+        long now = System.currentTimeMillis();
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < apiKeys.size(); i++) {
+            String k = apiKeys.get(i);
+            long cd = keyCooldownUntilMs.containsKey(k) ? keyCooldownUntilMs.get(k) : 0L;
+            long remSec = Math.max(0L, (cd - now) / 1000L);
+            String masked = k.length() <= 8 ? "***" : (k.substring(0, 4) + "..." + k.substring(k.length() - 4));
+            String err = keyLastError.containsKey(k) ? keyLastError.get(k) : "";
+            try {
+                arr.put(new JSONObject()
+                        .put("slot", i + 1)
+                        .put("key", masked)
+                        .put("status", remSec > 0 ? "cooldown" : "ready")
+                        .put("cooldownSec", remSec)
+                        .put("lastError", err));
+            } catch (JSONException ignored) {
             }
-            if (current.length() > 0) current.append(' ');
-            current.append(s);
         }
-        if (current.length() > 0) {
-            chunks.add(current.toString().trim());
-        }
-        return chunks;
+        return arr.toString();
+    }
+
+    public synchronized String getDiagnosticsSummary() {
+        long avgLatency = successfulRequests > 0 ? (totalLatencyMs / successfulRequests) : 0L;
+        return "Model=" + activeModel
+                + " | Keys=" + apiKeys.size()
+                + " | OK=" + successfulRequests + "/" + totalRequests
+                + " | AvgMs=" + avgLatency
+                + " | CacheHits=" + cacheHits
+                + (TextUtils.isEmpty(lastError) ? "" : " | LastErr=" + lastError);
     }
 
     public synchronized String getMetricsJson() {
         long avgLatency = successfulRequests > 0 ? (totalLatencyMs / successfulRequests) : 0L;
         try {
             return new JSONObject()
-                .put("activeModel", activeModel)
-                .put("keyCount", apiKeys.size())
-                .put("totalRequests", totalRequests)
-                .put("successfulRequests", successfulRequests)
-                .put("failedRequests", failedRequests)
-                .put("cacheHits", cacheHits)
-                .put("dedupedRequests", dedupedRequests)
-                .put("avgLatencyMs", avgLatency)
-                .put("lastSuccessAtMs", lastSuccessAtMs)
-                .put("lastError", lastError)
-                .put("historyTurns", conversationHistory.size())
-                .put("cacheEntries", responseCache.size())
-                .toString(2);
+                    .put("activeModel", activeModel)
+                    .put("keyCount", apiKeys.size())
+                    .put("totalRequests", totalRequests)
+                    .put("successfulRequests", successfulRequests)
+                    .put("failedRequests", failedRequests)
+                    .put("cacheHits", cacheHits)
+                    .put("dedupedRequests", dedupedRequests)
+                    .put("avgLatencyMs", avgLatency)
+                    .put("lastSuccessAtMs", lastSuccessAtMs)
+                    .put("lastError", lastError)
+                    .put("historyTurns", conversationHistory.size())
+                    .put("cacheEntries", responseCache.size())
+                    .toString(2);
         } catch (JSONException e) {
             return "{}";
         }
     }
 
-    // --- Training & Dataset Features ---
+    // --- Training, Dataset & History Features ---
 
     public void loadDefaultTrainingExamples() {
         trainingExamples.clear();
         addTrainingExample(
-            "Service status check karo",
-            "ScreenHelperService active hai. Notification aur permissions verify kar lein.",
-            "service"
+                "Service status check karo",
+                "ScreenHelperService active hai. Notification aur permissions verify kar lein.",
+                "service"
         );
         addTrainingExample(
-            "Build fail kyun hota hai?",
-            "Pehle package path, AndroidManifest permissions, aur Gradle/BuildConfig logs check karein.",
-            "build"
+                "Build fail kyun hota hai?",
+                "Pehle package path, AndroidManifest permissions, aur Gradle/BuildConfig logs check karein.",
+                "build"
         );
     }
 
@@ -436,9 +683,7 @@ public class GeminiClient {
     }
 
     public synchronized void promoteApprovedToTraining() {
-        for (TrainingExample item : approvedDataset) {
-            trainingExamples.add(item);
-        }
+        trainingExamples.addAll(approvedDataset);
     }
 
     public synchronized void clearTrainingExamples() {
@@ -480,350 +725,58 @@ public class GeminiClient {
         conversationHistory.clear();
     }
 
-    public synchronized String exportDatasetAsJsonl(boolean includeHistory, boolean includeApproved) throws JSONException {
+    public synchronized String exportDatasetJsonl() {
         StringBuilder sb = new StringBuilder();
-
         for (TrainingExample ex : trainingExamples) {
-            sb.append(toGeminiFineTuneRecord(ex).toString()).append('\n');
+            appendJsonlRow(sb, ex);
         }
-
-        if (includeApproved) {
-            for (TrainingExample item : approvedDataset) {
-                sb.append(toGeminiFineTuneRecord(item).toString()).append('\n');
-            }
-        }
-
-        if (includeHistory) {
-            for (TrainingExample turn : conversationHistory) {
-                sb.append(toGeminiFineTuneRecord(turn).toString()).append('\n');
-            }
+        for (TrainingExample ex : approvedDataset) {
+            appendJsonlRow(sb, ex);
         }
         return sb.toString().trim();
     }
 
-    public synchronized String exportTrainingStateJson() throws JSONException {
-        JSONArray exArray = new JSONArray();
-        for (TrainingExample ex : trainingExamples) {
-            exArray.put(toTrainingRecord(ex));
-        }
-
-        JSONArray approvedArray = new JSONArray();
-        for (TrainingExample item : approvedDataset) {
-            approvedArray.put(toTrainingRecord(item));
-        }
-
-        return new JSONObject()
-            .put("model", activeModel)
-            .put("temperature", temperature)
-            .put("maxOutputTokens", maxOutputTokens)
-            .put("systemInstruction", systemInstruction)
-            .put("examples", exArray)
-            .put("approvedDataset", approvedArray)
-            .toString(2);
-    }
-
-    public synchronized void importTrainingStateJson(String jsonText) throws JSONException {
-        JSONObject root = new JSONObject(jsonText);
-        this.systemInstruction = root.optString("systemInstruction", DEFAULT_SYSTEM_INSTRUCTION);
-        this.temperature = root.optDouble("temperature", 0.5);
-        this.maxOutputTokens = root.optInt("maxOutputTokens", 1024);
-
-        trainingExamples.clear();
-        JSONArray exArray = root.optJSONArray("examples");
-        if (exArray != null) {
-            for (int i = 0; i < exArray.length(); i++) {
-                JSONObject item = exArray.optJSONObject(i);
-                if (item != null) {
-                    addTrainingExample(
-                        item.optString("input", ""),
-                        item.optString("output", ""),
-                        item.optString("tag", "imported")
-                    );
-                }
-            }
-        }
-
-        approvedDataset.clear();
-        JSONArray approvedArray = root.optJSONArray("approvedDataset");
-        if (approvedArray != null) {
-            for (int i = 0; i < approvedArray.length(); i++) {
-                JSONObject item = approvedArray.optJSONObject(i);
-                if (item != null) {
-                    recordApprovedSample(
-                        item.optString("input", ""),
-                        item.optString("output", ""),
-                        item.optString("tag", "approved")
-                    );
-                }
-            }
+    private void appendJsonlRow(StringBuilder sb, TrainingExample ex) {
+        try {
+            JSONObject row = new JSONObject()
+                    .put("messages", new JSONArray()
+                            .put(new JSONObject().put("role", "user").put("content", ex.userInput))
+                            .put(new JSONObject().put("role", "assistant").put("content", ex.assistantOutput)))
+                    .put("tag", ex.tag);
+            sb.append(row.toString()).append('\n');
+        } catch (JSONException ignored) {
         }
     }
 
-    // --- Network & Request Execution ---
-
-    public void askGemini(String userPrompt, ResponseCallback callback) {
-        askGeminiWithLanguage(userPrompt, null, callback);
-    }
-
-    public void askGeminiWithLanguage(String userPrompt, String forcedLanguage, ResponseCallback callback) {
-        if (callback == null) return;
-        if (userPrompt == null || userPrompt.trim().isEmpty()) {
-            callback.onError("Prompt is empty");
-            return;
-        }
-
-        final String cleanPrompt = userPrompt.trim();
-        final String localReply = handleLocalSlashCommand(cleanPrompt);
-        if (localReply != null) {
-            callback.onSuccess(localReply);
-            return;
-        }
-
-        final String lang = (forcedLanguage != null && !forcedLanguage.trim().isEmpty())
-            ? forcedLanguage.trim()
-            : detectLanguage(cleanPrompt);
-        final TaskIntent intent = classifyIntent(cleanPrompt);
-        final String dedupeKey = lang + "|" + intent.name() + "|" + cleanPrompt.toLowerCase(Locale.ROOT);
-
-        synchronized (this) {
-            if (inFlightKeys.contains(dedupeKey)) {
-                dedupedRequests++;
-                return;
-            }
-            inFlightKeys.add(dedupeKey);
-        }
-
-        executor.execute(() -> {
-            long startNs = System.nanoTime();
+    public synchronized String exportHistoryJson() {
+        JSONArray arr = new JSONArray();
+        for (TrainingExample ex : conversationHistory) {
             try {
-                synchronized (GeminiClient.this) {
-                    totalRequests++;
-                }
-
-                CacheEntry cached = getValidCacheEntry(dedupeKey);
-                if (cached != null) {
-                    synchronized (GeminiClient.this) {
-                        cacheHits++;
-                        successfulRequests++;
-                        lastSuccessAtMs = System.currentTimeMillis();
-                    }
-                    callback.onSuccess(cached.reply);
-                    return;
-                }
-
-                List<String> keysSnapshot;
-                List<String> modelsSnapshot;
-                int startKey;
-                int startModel;
-                long now = System.currentTimeMillis();
-
-                synchronized (GeminiClient.this) {
-                    keysSnapshot = new ArrayList<>(apiKeys);
-                    modelsSnapshot = new ArrayList<>(modelChain);
-                    startKey = keyCursor;
-                    startModel = modelCursor;
-                }
-
-                if (keysSnapshot.isEmpty()) {
-                    synchronized (GeminiClient.this) {
-                        failedRequests++;
-                        lastError = "No Gemini API key configured";
-                    }
-                    callback.onError("No Gemini API key configured");
-                    return;
-                }
-
-                String attemptError = "Network error";
-                int totalKeys = keysSnapshot.size();
-                int totalModels = Math.max(1, modelsSnapshot.size());
-
-                for (int mOffset = 0; mOffset < totalModels; mOffset++) {
-                    String modelName = modelsSnapshot.get((startModel + mOffset) % totalModels);
-                    if (isInCooldown(modelCooldownUntilMs, modelName, now)) {
-                        continue;
-                    }
-
-                    for (int kOffset = 0; kOffset < totalKeys; kOffset++) {
-                        String key = keysSnapshot.get((startKey + kOffset) % totalKeys);
-                        if (isInCooldown(keyCooldownUntilMs, key, now)) {
-                            continue;
-                        }
-
-                        for (int retry = 0; retry <= maxRetriesPerAttempt; retry++) {
-                            try {
-                                String reply = executeSingleRequest(key, modelName, cleanPrompt, lang, intent);
-                                if (reply != null && !reply.trim().isEmpty()) {
-                                    String finalReply = voiceCleanOutput ? cleanForVoice(reply) : reply.trim();
-                                    long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
-                                    synchronized (GeminiClient.this) {
-                                        activeModel = modelName;
-                                        modelCursor = (startModel + mOffset) % totalModels;
-                                        keyCursor = (startKey + kOffset + 1) % totalKeys;
-                                        successfulRequests++;
-                                        lastSuccessAtMs = System.currentTimeMillis();
-                                        lastError = "";
-                                        totalLatencyMs += Math.max(1L, elapsedMs);
-                                        putCacheEntry(dedupeKey, finalReply);
-                                    }
-                                    recordTurn(cleanPrompt, finalReply, lang.toLowerCase(Locale.ROOT));
-                                    callback.onSuccess(finalReply);
-                                    return;
-                                }
-                                attemptError = "Empty model response";
-                            } catch (Exception e) {
-                                attemptError = e.getMessage() != null ? e.getMessage() : "Request failed";
-                                if (attemptError.contains("HTTP 429") || attemptError.contains("HTTP 403")) {
-                                    setCooldown(keyCooldownUntilMs, key, cooldownDurationMs);
-                                    break;
-                                }
-                                if (attemptError.contains("HTTP 404")) {
-                                    setCooldown(modelCooldownUntilMs, modelName, cooldownDurationMs * 5);
-                                    break;
-                                }
-                                if (retry < maxRetriesPerAttempt) {
-                                    sleepQuietly(250L * (retry + 1));
-                                }
-                            }
-                        }
-                    }
-                }
-
-                synchronized (GeminiClient.this) {
-                    failedRequests++;
-                    lastError = attemptError;
-                }
-                callback.onError(attemptError);
-            } finally {
-                synchronized (GeminiClient.this) {
-                    inFlightKeys.remove(dedupeKey);
-                }
+                arr.put(toTrainingRecord(ex));
+            } catch (JSONException ignored) {
             }
-        });
-    }
-
-    private synchronized CacheEntry getValidCacheEntry(String key) {
-        if (!cacheEnabled || cacheTtlMs <= 0L) return null;
-        CacheEntry entry = responseCache.get(key);
-        if (entry == null) return null;
-        if (System.currentTimeMillis() > entry.expiresAtMs) {
-            responseCache.remove(key);
-            return null;
         }
-        return entry;
+        return arr.toString();
     }
 
-    private synchronized void putCacheEntry(String key, String reply) {
-        if (!cacheEnabled || cacheTtlMs <= 0L) return;
-        responseCache.put(key, new CacheEntry(reply, System.currentTimeMillis() + cacheTtlMs));
-    }
-
-    private synchronized boolean isInCooldown(Map<String, Long> map, String id, long now) {
-        Long until = map.get(id);
-        if (until == null) return false;
-        if (now >= until) {
-            map.remove(id);
-            return false;
-        }
-        return true;
-    }
-
-    private synchronized void setCooldown(Map<String, Long> map, String id, long durationMs) {
-        map.put(id, System.currentTimeMillis() + durationMs);
-    }
-
-    private void sleepQuietly(long ms) {
+    public synchronized void importHistoryJson(String jsonText) {
+        if (TextUtils.isEmpty(jsonText)) return;
         try {
-            Thread.sleep(ms);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    private String executeSingleRequest(
-        String key,
-        String modelName,
-        String prompt,
-        String lang,
-        TaskIntent intent
-    ) throws Exception {
-        HttpURLConnection conn = null;
-        try {
-            String targetUrl = (customEndpointUrl != null)
-                ? customEndpointUrl
-                : String.format(GEMINI_ENDPOINT_TEMPLATE, modelName);
-
-            URL url = new URL(targetUrl);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("x-goog-api-key", key);
-
-            JSONObject body = buildRequestBody(prompt, lang, intent);
-            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload);
+            JSONArray arr = new JSONArray(jsonText);
+            conversationHistory.clear();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null) {
+                    String in = obj.optString("input", "");
+                    String out = obj.optString("output", "");
+                    if (!in.isEmpty() && !out.isEmpty()) {
+                        conversationHistory.add(new TrainingExample(in, out, obj.optString("tag", "chat")));
+                    }
+                }
             }
-
-            int code = conn.getResponseCode();
-            InputStream stream = (code >= 200 && code < 300)
-                ? conn.getInputStream()
-                : conn.getErrorStream();
-
-            String responseText = readStream(stream);
-            if (code < 200 || code >= 300) {
-                throw new Exception("HTTP " + code + ": " + responseText);
-            }
-
-            return extractReplyText(responseText);
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            trimHistory();
+        } catch (JSONException ignored) {
         }
-    }
-
-    private synchronized JSONObject buildRequestBody(String userPrompt, String lang, TaskIntent intent) throws JSONException {
-        String combinedSystem = systemInstruction + " " + buildLanguageInstruction(lang, directMode, intent);
-        JSONObject sysPart = new JSONObject().put("text", combinedSystem);
-        JSONObject systemInstructionObj = new JSONObject()
-            .put("parts", new JSONArray().put(sysPart));
-
-        JSONArray contents = new JSONArray();
-
-        for (TrainingExample ex : trainingExamples) {
-            contents.put(turn("user", ex.userInput));
-            contents.put(turn("model", ex.assistantOutput));
-        }
-
-        for (TrainingExample hist : conversationHistory) {
-            contents.put(turn("user", hist.userInput));
-            contents.put(turn("model", hist.assistantOutput));
-        }
-
-        contents.put(turn("user", userPrompt));
-
-        double effectiveTemp = (intent == TaskIntent.CODE_FIX || intent == TaskIntent.TRANSLATE)
-            ? Math.min(temperature, 0.25)
-            : temperature;
-
-        JSONObject generationConfig = new JSONObject()
-            .put("temperature", effectiveTemp)
-            .put("maxOutputTokens", maxOutputTokens);
-
-        return new JSONObject()
-            .put("system_instruction", systemInstructionObj)
-            .put("contents", contents)
-            .put("generationConfig", generationConfig);
-    }
-
-    private synchronized void recordTurn(String userInput, String reply, String tag) {
-        if (maxHistoryTurns <= 0) return;
-        conversationHistory.add(new TrainingExample(userInput, reply, tag));
-        trimHistory();
     }
 
     private void trimHistory() {
@@ -834,69 +787,298 @@ public class GeminiClient {
 
     private JSONObject toTrainingRecord(TrainingExample ex) throws JSONException {
         return new JSONObject()
-            .put("tag", ex.tag)
-            .put("input", ex.userInput)
-            .put("output", ex.assistantOutput);
+                .put("input", ex.userInput)
+                .put("output", ex.assistantOutput)
+                .put("tag", ex.tag);
     }
 
-    private JSONObject toGeminiFineTuneRecord(TrainingExample ex) throws JSONException {
-        JSONArray messages = new JSONArray()
-            .put(new JSONObject().put("role", "user").put("parts", new JSONArray().put(ex.userInput)))
-            .put(new JSONObject().put("role", "model").put("parts", new JSONArray().put(ex.assistantOutput)));
-        return new JSONObject().put("messages", messages);
+    // --- Sending Requests ---
+
+    public void sendMessageStreaming(String prompt, int chunkChars, StreamCallback callback) {
+        sendMessage(prompt, new ResponseCallback() {
+            @Override
+            public void onSuccess(String replyText) {
+                if (callback == null) return;
+                List<String> parts = splitTextChunks(replyText, chunkChars);
+                for (String part : parts) {
+                    callback.onChunk(part);
+                }
+                callback.onComplete(replyText);
+            }
+
+            @Override
+            public void onError(String errorMessage) {
+                if (callback != null) callback.onError(errorMessage);
+            }
+        });
     }
 
-    private JSONObject turn(String role, String text) throws JSONException {
-        JSONObject part = new JSONObject().put("text", text);
-        return new JSONObject()
-            .put("role", role)
-            .put("parts", new JSONArray().put(part));
-    }
-
-    private String extractReplyText(String jsonResponse) {
-        try {
-            JSONObject root = new JSONObject(jsonResponse);
-            JSONArray candidates = root.optJSONArray("candidates");
-            if (candidates == null || candidates.length() == 0) {
-                return "";
+    private static List<String> splitTextChunks(String text, int maxChars) {
+        List<String> out = new ArrayList<>();
+        if (TextUtils.isEmpty(text)) return out;
+        int limit = Math.max(80, maxChars);
+        String[] sentences = text.split("(?<=[.!?۔؟\\n])\\s+");
+        StringBuilder cur = new StringBuilder();
+        for (String s : sentences) {
+            if (cur.length() + s.length() + 1 > limit && cur.length() > 0) {
+                out.add(cur.toString().trim());
+                cur.setLength(0);
             }
-            JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
-            if (content == null) {
-                return "";
-            }
-            JSONArray parts = content.optJSONArray("parts");
-            if (parts == null || parts.length() == 0) {
-                return "";
-            }
-            return parts.getJSONObject(0).optString("text", "");
-        } catch (Exception e) {
-            return jsonResponse;
+            if (cur.length() > 0) cur.append(' ');
+            cur.append(s);
         }
+        if (cur.length() > 0) out.add(cur.toString().trim());
+        return out;
     }
 
-    private String readStream(InputStream stream) throws Exception {
-        if (stream == null) {
-            return "";
+    public void sendMessage(String prompt, ResponseCallback callback) {
+        if (prompt == null || prompt.trim().isEmpty()) {
+            if (callback != null) callback.onError("Empty prompt");
+            return;
         }
+        String localCmd = handleLocalSlashCommand(prompt);
+        if (localCmd != null) {
+            if (callback != null) callback.onSuccess(localCmd);
+            return;
+        }
+
+        executor.execute(() -> {
+            long start = System.currentTimeMillis();
+            synchronized (GeminiClient.this) {
+                totalRequests++;
+            }
+
+            List<String> keysSnapshot;
+            List<String> modelsSnapshot;
+            String endpointOverride;
+            synchronized (GeminiClient.this) {
+                keysSnapshot = new ArrayList<>(apiKeys);
+                modelsSnapshot = new ArrayList<>(modelChain);
+                endpointOverride = customEndpointUrl;
+            }
+
+            if (keysSnapshot.isEmpty()) {
+                synchronized (GeminiClient.this) {
+                    failedRequests++;
+                    lastError = "No API key configured";
+                }
+                if (callback != null) callback.onError("No API key configured");
+                return;
+            }
+
+            String cacheKey = buildCacheKey(prompt);
+            if (cacheEnabled) {
+                CacheEntry cached;
+                synchronized (GeminiClient.this) {
+                    cached = responseCache.get(cacheKey);
+                    if (cached != null && cached.expiresAtMs < System.currentTimeMillis()) {
+                        responseCache.remove(cacheKey);
+                        cached = null;
+                    }
+                    if (cached != null) {
+                        cacheHits++;
+                    }
+                }
+                if (cached != null) {
+                    if (callback != null) callback.onSuccess(cached.reply);
+                    return;
+                }
+            }
+
+            String lastErr = "Request failed";
+            for (int mIdx = 0; mIdx < modelsSnapshot.size(); mIdx++) {
+                String model = modelsSnapshot.get((modelCursor + mIdx) % modelsSnapshot.size());
+                if (isCoolingDown(modelCooldownUntilMs, model)) continue;
+
+                for (int kIdx = 0; kIdx < keysSnapshot.size(); kIdx++) {
+                    String key = keysSnapshot.get((keyCursor + kIdx) % keysSnapshot.size());
+                    if (isCoolingDown(keyCooldownUntilMs, key)) continue;
+
+                    synchronized (GeminiClient.this) {
+                        if (inFlightKeys.contains(key)) {
+                            dedupedRequests++;
+                            continue;
+                        }
+                        inFlightKeys.add(key);
+                    }
+
+                    try {
+                        for (int attempt = 0; attempt <= maxRetriesPerAttempt; attempt++) {
+                            try {
+                                String reply = callGeminiHttp(model, key, endpointOverride, prompt);
+                                if (!TextUtils.isEmpty(reply)) {
+                                    String finalReply = voiceCleanOutput ? reply.trim() : reply;
+                                    synchronized (GeminiClient.this) {
+                                        activeModel = model;
+                                        modelCursor = (modelCursor + mIdx) % Math.max(1, modelsSnapshot.size());
+                                        keyCursor = (keyCursor + kIdx + 1) % Math.max(1, keysSnapshot.size());
+                                        successfulRequests++;
+                                        lastSuccessAtMs = System.currentTimeMillis();
+                                        totalLatencyMs += (lastSuccessAtMs - start);
+                                        keyLastError.remove(key);
+                                        conversationHistory.add(new TrainingExample(prompt, finalReply, "chat"));
+                                        trimHistory();
+                                        if (cacheEnabled && cacheTtlMs > 0L) {
+                                            responseCache.put(cacheKey, new CacheEntry(finalReply, System.currentTimeMillis() + cacheTtlMs));
+                                        }
+                                    }
+                                    if (callback != null) callback.onSuccess(finalReply);
+                                    return;
+                                }
+                            } catch (Exception ex) {
+                                lastErr = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                                synchronized (GeminiClient.this) {
+                                    keyLastError.put(key, lastErr);
+                                }
+                                if (lastErr.contains("429") || lastErr.toLowerCase(Locale.ROOT).contains("quota")) {
+                                    setCooldown(keyCooldownUntilMs, key);
+                                    break;
+                                }
+                                if (lastErr.contains("401") || lastErr.contains("403")) {
+                                    setCooldown(keyCooldownUntilMs, key);
+                                    break;
+                                }
+                                if (lastErr.contains("404") || lastErr.contains("503")) {
+                                    setCooldown(modelCooldownUntilMs, model);
+                                    break;
+                                }
+                            }
+                        }
+                    } finally {
+                        synchronized (GeminiClient.this) {
+                            inFlightKeys.remove(key);
+                        }
+                    }
+                }
+            }
+
+            synchronized (GeminiClient.this) {
+                failedRequests++;
+                lastError = lastErr;
+            }
+            if (callback != null) callback.onError(lastErr);
+        });
+    }
+
+    private String buildCacheKey(String prompt) {
+        return activeModel + "|" + (directMode ? "1" : "0") + "|" + prompt.trim();
+    }
+
+    private synchronized boolean isCoolingDown(Map<String, Long> map, String id) {
+        Long until = map.get(id);
+        if (until == null) return false;
+        if (until <= System.currentTimeMillis()) {
+            map.remove(id);
+            return false;
+        }
+        return true;
+    }
+
+    private synchronized void setCooldown(Map<String, Long> map, String id) {
+        map.put(id, System.currentTimeMillis() + cooldownDurationMs);
+    }
+
+    private String callGeminiHttp(String model, String apiKey, String endpointOverride, String prompt) throws Exception {
+        String baseUrl = !TextUtils.isEmpty(endpointOverride)
+                ? endpointOverride
+                : String.format(Locale.US, GEMINI_ENDPOINT_TEMPLATE, model);
+
+        if (baseUrl.contains("{model}")) {
+            baseUrl = baseUrl.replace("{model}", model);
+        }
+        String fullUrl;
+        if (baseUrl.contains("generateContent")) {
+            String sep = baseUrl.contains("?") ? "&" : "?";
+            fullUrl = baseUrl + sep + "key=" + URLEncoder.encode(apiKey, "UTF-8");
+        } else {
+            String trimmed = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+            fullUrl = trimmed + "/v1beta/models/" + model + ":generateContent?key=" + URLEncoder.encode(apiKey, "UTF-8");
+        }
+
+        JSONObject payload = new JSONObject();
+        payload.put("systemInstruction", new JSONObject()
+                .put("parts", new JSONArray().put(new JSONObject().put("text", systemInstruction))));
+
+        JSONArray contents = new JSONArray();
+        for (TrainingExample turn : conversationHistory) {
+            contents.put(new JSONObject()
+                    .put("role", "user")
+                    .put("parts", new JSONArray().put(new JSONObject().put("text", turn.userInput))));
+            contents.put(new JSONObject()
+                    .put("role", "model")
+                    .put("parts", new JSONArray().put(new JSONObject().put("text", turn.assistantOutput))));
+        }
+        contents.put(new JSONObject()
+                .put("role", "user")
+                .put("parts", new JSONArray().put(new JSONObject().put("text", prompt))));
+        payload.put("contents", contents);
+
+        payload.put("generationConfig", new JSONObject()
+                .put("temperature", temperature)
+                .put("maxOutputTokens", maxOutputTokens));
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(fullUrl).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(connectTimeoutMs);
+        conn.setReadTimeout(readTimeoutMs);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        conn.setRequestProperty("x-goog-api-key", apiKey);
+
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body);
+            os.flush();
+        }
+
+        int code = conn.getResponseCode();
+        InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
         StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
+        if (stream != null) {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line);
+                }
             }
         }
-        return sb.toString();
-    }
+        conn.disconnect();
 
-    private static boolean containsAny(String src, String... tokens) {
-        for (String t : tokens) {
-            if (src.contains(t)) return true;
+        String raw = sb.toString();
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code + ": " + raw);
         }
-        return false;
+
+        return extractTextFromGeminiResponse(raw);
     }
 
-    public void shutdown() {
-        executor.shutdownNow();
+    private static String extractTextFromGeminiResponse(String raw) throws Exception {
+        JSONObject resp = new JSONObject(raw);
+        JSONArray candidates = resp.optJSONArray("candidates");
+        if (candidates == null || candidates.length() == 0) {
+            JSONObject promptFeedback = resp.optJSONObject("promptFeedback");
+            String blockReason = promptFeedback != null ? promptFeedback.optString("blockReason", "") : "";
+            throw new Exception(TextUtils.isEmpty(blockReason) ? "Empty candidates" : "Blocked: " + blockReason);
+        }
+        JSONObject first = candidates.getJSONObject(0);
+        String finishReason = first.optString("finishReason", "");
+        JSONObject content = first.optJSONObject("content");
+        if (content == null) {
+            throw new Exception(TextUtils.isEmpty(finishReason) ? "Missing content" : "Finish: " + finishReason);
+        }
+        JSONArray parts = content.optJSONArray("parts");
+        if (parts == null || parts.length() == 0) {
+            throw new Exception(TextUtils.isEmpty(finishReason) ? "Missing parts" : "Finish: " + finishReason);
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject part = parts.optJSONObject(i);
+            String t = part != null ? part.optString("text", "") : "";
+            if (!t.isEmpty()) {
+                if (out.length() > 0) out.append('\n');
+                out.append(t);
+            }
+        }
+        return out.toString().trim();
     }
 }
