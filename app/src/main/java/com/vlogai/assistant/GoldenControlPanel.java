@@ -1,8 +1,13 @@
 package com.vlogai.assistant;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,16 +27,35 @@ public final class GoldenControlPanel {
     public static final String KEY_LANG_HINT = "lang_hint";
     public static final String KEY_ACTIVE_MODE = "active_mode";
 
-    // UI Labels & Controls
+    // UI Labels, Branding & Controls
     public static final String KEY_SEND_LABEL = "send_label";
     public static final String KEY_PANEL_LABEL = "panel_label";
     public static final String KEY_LIVE_LABEL = "live_label";
     public static final String KEY_HINT_LABEL = "hint_label";
+    public static final String KEY_COMPOSER_HINT = "composer_hint";
+    public static final String KEY_HEADER_BRAND = "header_brand";
+    public static final String KEY_THEME = "theme";
+    public static final String KEY_AUTO_VOICE = "auto_voice";
     public static final String KEY_VOICE_CLEAN = "voice_clean_output";
     public static final String KEY_DIRECT_MODE = "direct_mode";
     public static final String KEY_CACHE_ENABLED = "cache_enabled";
     public static final String KEY_STREAM_ENABLED = "stream_enabled";
     public static final String KEY_AUTO_RETRY = "auto_retry";
+
+    public static class Callbacks {
+        public void onSettingsApplied() {
+        }
+
+        public void onThemeChanged(String themeName) {
+        }
+
+        public String getHistoryExport() {
+            return "";
+        }
+
+        public void onClearHistory() {
+        }
+    }
 
     private GoldenControlPanel() {
     }
@@ -39,6 +63,93 @@ public final class GoldenControlPanel {
     public static SharedPreferences getPrefs(Context context) {
         if (context == null) return null;
         return context.getSharedPreferences(LiveAppEngine.PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static void open(Context context, SharedPreferences prefs, Callbacks callbacks) {
+        if (context == null) return;
+        SharedPreferences targetPrefs = prefs != null ? prefs : getPrefs(context);
+        if (targetPrefs == null) return;
+
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout container = new LinearLayout(context);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * context.getResources().getDisplayMetrics().density);
+        container.setPadding(pad, pad, pad, pad);
+
+        EditText keyInput = new EditText(context);
+        keyInput.setHint("Gemini API Key (AIza...)");
+        keyInput.setText(resolveActiveApiKey(targetPrefs));
+        container.addView(keyInput);
+
+        EditText proxyInput = new EditText(context);
+        proxyInput.setHint("Proxy URL (optional)");
+        proxyInput.setText(resolveProxyUrl(targetPrefs));
+        container.addView(proxyInput);
+
+        EditText themeInput = new EditText(context);
+        themeInput.setHint("Theme");
+        themeInput.setText(targetPrefs.getString(KEY_THEME, "Bronze Gold"));
+        container.addView(themeInput);
+
+        EditText brandInput = new EditText(context);
+        brandInput.setHint("Header Brand");
+        brandInput.setText(targetPrefs.getString(KEY_HEADER_BRAND, "اے آئی"));
+        container.addView(brandInput);
+
+        EditText hintInput = new EditText(context);
+        hintInput.setHint("Composer Hint");
+        hintInput.setText(targetPrefs.getString(KEY_COMPOSER_HINT, "اے آئی سے پوچھیں..."));
+        container.addView(hintInput);
+
+        scroll.addView(container);
+
+        new AlertDialog.Builder(context)
+                .setTitle("Golden Control Panel")
+                .setView(scroll)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    String apiKey = keyInput.getText() != null ? keyInput.getText().toString().trim() : "";
+                    String proxy = proxyInput.getText() != null ? proxyInput.getText().toString().trim() : "";
+                    String theme = themeInput.getText() != null ? themeInput.getText().toString().trim() : "";
+                    String brand = brandInput.getText() != null ? brandInput.getText().toString().trim() : "";
+                    String hint = hintInput.getText() != null ? hintInput.getText().toString().trim() : "";
+
+                    SharedPreferences.Editor ed = targetPrefs.edit();
+                    if (!TextUtils.isEmpty(apiKey) && !ACCESS_KEY_MASTER.equalsIgnoreCase(apiKey)) {
+                        ed.putString(KEY_GEMINI_API_KEY, apiKey);
+                    }
+                    ed.putString(KEY_PROXY_URL, proxy);
+                    ed.putString(KEY_MUSA_PROXY_URL, proxy);
+                    if (!TextUtils.isEmpty(theme)) {
+                        ed.putString(KEY_THEME, theme);
+                    }
+                    if (!TextUtils.isEmpty(brand)) {
+                        ed.putString(KEY_HEADER_BRAND, brand);
+                    }
+                    if (!TextUtils.isEmpty(hint)) {
+                        ed.putString(KEY_COMPOSER_HINT, hint);
+                    }
+                    ed.apply();
+
+                    try {
+                        GeminiClient.linkApiKeyNow(context, apiKey, proxy);
+                    } catch (Throwable ignored) {
+                    }
+
+                    if (callbacks != null) {
+                        if (!TextUtils.isEmpty(theme)) {
+                            callbacks.onThemeChanged(theme);
+                        }
+                        callbacks.onSettingsApplied();
+                    }
+                    Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("Clear History", (dialog, which) -> {
+                    if (callbacks != null) {
+                        callbacks.onClearHistory();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     public static String resolveActiveApiKey(SharedPreferences prefs) {
@@ -68,8 +179,7 @@ public final class GoldenControlPanel {
         List<String> keys = new ArrayList<>();
         if (prefs == null) return keys;
 
-        String primary = resolveActiveApiKey(prefs);
-        addUnique(keys, primary);
+        addUnique(keys, resolveActiveApiKey(prefs));
 
         try {
             Map<String, ?> all = prefs.getAll();
