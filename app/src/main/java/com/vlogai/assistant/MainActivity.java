@@ -1107,6 +1107,11 @@ public class MainActivity extends AppCompatActivity
     }
 
     @Override
+    public void onSettingsSaved() {
+        syncLiveEngineState();
+    }
+
+    @Override
     public void onClearChatRequested() {
         chatMessages.removeAllViews();
         chatHistory.clear();
