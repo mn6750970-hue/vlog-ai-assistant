@@ -10,12 +10,14 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.speech.RecognizerIntent;
-import android.speech.tts.TextToSpeech;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -25,6 +27,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -39,9 +42,12 @@ import androidx.core.content.ContextCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity implements TopBarSettingsHelper.TopBarListener {
 
@@ -53,10 +59,10 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private static final int REQ_RECORD_AUDIO = 304;
 
     private static final String KEY_DRAFT = "musa_draft_prompt";
-    private static final String KEY_TTS_RATE = "musa_tts_rate";
-    private static final String KEY_TTS_PITCH = "musa_tts_pitch";
     private static final String KEY_REPLY_LANG_HINT = "musa_reply_lang_hint";
     private static final String KEY_TRAINING_META = "musa_training_meta_json";
+    private static final String KEY_CHAT_SNAPSHOT = "musa_chat_snapshot_json";
+    private static final String KEY_BOOKMARKS_JSON = "musa_bookmarks_json";
 
     private static final String STATE_MODE = "state_mode";
     private static final String STATE_LAST_PROMPT = "state_last_prompt";
@@ -70,19 +76,21 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private static final int TEXT_DARK = Color.parseColor("#1F1A11");
     private static final int TEXT_MUTED = Color.parseColor("#6E5D3B");
 
+    private final ExecutorService aiExecutor = Executors.newSingleThreadExecutor();
+
     private ScrollView chatScroll;
     private LinearLayout chatMessages;
     private TextView attachmentChip;
     private EditText promptInput;
+    private Button sendBtn;
+    private Button liveBtn;
 
     private Uri attachedUri;
     private String attachedType = "";
 
-    private TextToSpeech tts;
-    private boolean ttsReady = false;
+    private MusaVoiceHelper voiceHelper;
     private boolean ttsEnabled = true;
-    private float ttsRate = 1.0f;
-    private float ttsPitch = 1.0f;
+    private boolean isSending = false;
     private String replyLanguageHint = "Auto";
     private String lastSpokenLocaleTag = "ur-PK";
 
@@ -102,9 +110,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         activeMode = prefs.getString(TopBarSettingsHelper.KEY_MODE, "Auto");
         ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, true);
         replyLanguageHint = prefs.getString(KEY_REPLY_LANG_HINT, "Auto");
-        ttsRate = prefs.getFloat(KEY_TTS_RATE, 1.0f);
-        ttsPitch = prefs.getFloat(KEY_TTS_PITCH, 1.0f);
         loadTrainingMeta(prefs);
+        loadBookmarks(prefs);
 
         if (savedInstanceState != null) {
             activeMode = savedInstanceState.getString(STATE_MODE, activeMode);
@@ -112,7 +119,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
             lastReply = savedInstanceState.getString(STATE_LAST_REPLY, "");
         }
 
-        initTts();
+        initVoiceHelper();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG_WHITE);
@@ -136,7 +143,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         chatMessages = new LinearLayout(this);
         chatMessages.setOrientation(LinearLayout.VERTICAL);
         chatMessages.setBackgroundColor(BG_WHITE);
-        chatMessages.setPadding(dp(14), dp(12), dp(14), dp(116));
+        chatMessages.setPadding(dp(14), dp(12), dp(14), dp(138));
         chatScroll.addView(chatMessages);
 
         mainCol.addView(chatScroll);
@@ -148,6 +155,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         dockLp.setMargins(dp(12), dp(8), dp(12), dp(14));
         composerDock.setLayoutParams(dockLp);
+
+        composerDock.addView(buildQuickChipsBar());
 
         attachmentChip = new TextView(this);
         attachmentChip.setVisibility(View.GONE);
@@ -209,11 +218,11 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         micBtn.setOnClickListener(v -> startVoiceInput());
         pill.addView(micBtn);
 
-        Button sendBtn = makeRoundBtn("Send", GOLD_ACCENT, BG_WHITE);
+        sendBtn = makeRoundBtn("Send", GOLD_ACCENT, BG_WHITE);
         sendBtn.setOnClickListener(v -> sendMessageFlow());
         pill.addView(sendBtn);
 
-        Button liveBtn = makeRoundBtn("Live", BG_GOLDEN_CARD, GOLD_ACCENT);
+        liveBtn = makeRoundBtn(ttsEnabled ? "Live" : "Mute", BG_GOLDEN_CARD, GOLD_ACCENT);
         liveBtn.setOnClickListener(v -> toggleLiveVoice());
         pill.addView(liveBtn);
 
@@ -222,7 +231,138 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
 
         setContentView(root);
         MusaGoldenOverlayHelper.attachToActivity(this);
+        restoreChatHistory(prefs);
         requestBasicPermissions();
+    }
+
+    private View buildQuickChipsBar() {
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsvLp.bottomMargin = dp(6);
+        hsv.setLayoutParams(hsvLp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        String[] chips = {"Summarize", "Translate", "Retry", "Search", "Lang", "Stats"};
+        for (String label : chips) {
+            TextView chip = new TextView(this);
+            chip.setText(label);
+            chip.setTextColor(TEXT_DARK);
+            chip.setTextSize(11f);
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(14));
+            bg.setColor(BG_GOLDEN_SOFT);
+            bg.setStroke(dp(1), GOLD_BORDER);
+            chip.setBackground(bg);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(6);
+            chip.setLayoutParams(lp);
+
+            chip.setOnClickListener(v -> handleQuickChip(label));
+            row.addView(chip);
+        }
+
+        hsv.addView(row);
+        return hsv;
+    }
+
+    private void handleQuickChip(String label) {
+        if ("Retry".equals(label)) {
+            regenerateLastReply();
+        } else if ("Search".equals(label)) {
+            showChatSearchDialog();
+        } else if ("Lang".equals(label)) {
+            cycleLanguageHint();
+        } else if ("Stats".equals(label)) {
+            addBubble("Musa", getSessionStatsJson(), false);
+        } else if ("Summarize".equals(label)) {
+            insertPromptPrefix("Summarize briefly: ");
+        } else if ("Translate".equals(label)) {
+            insertPromptPrefix("Translate to Urdu: ");
+        }
+    }
+
+    private void insertPromptPrefix(String prefix) {
+        String cur = promptInput.getText().toString();
+        if (!cur.startsWith(prefix)) {
+            promptInput.setText(prefix + cur);
+            promptInput.setSelection(promptInput.getText().length());
+        }
+        promptInput.requestFocus();
+    }
+
+    private void cycleLanguageHint() {
+        if ("Auto".equalsIgnoreCase(replyLanguageHint)) {
+            replyLanguageHint = "Urdu";
+        } else if ("Urdu".equalsIgnoreCase(replyLanguageHint)) {
+            replyLanguageHint = "English";
+        } else {
+            replyLanguageHint = "Auto";
+        }
+        getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_REPLY_LANG_HINT, replyLanguageHint).apply();
+        Toast.makeText(this, "Language hint: " + replyLanguageHint, Toast.LENGTH_SHORT).show();
+    }
+
+    private void regenerateLastReply() {
+        if (TextUtils.isEmpty(lastPrompt)) {
+            Toast.makeText(this, "No previous prompt to retry", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        promptInput.setText(lastPrompt);
+        sendMessageFlow();
+    }
+
+    private void showChatSearchDialog() {
+        if (chatHistory.isEmpty()) {
+            Toast.makeText(this, "No chat messages yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setHint("Search keyword...");
+        new AlertDialog.Builder(this)
+                .setTitle("Search Chat")
+                .setView(input)
+                .setPositiveButton("Find", (d, w) -> {
+                    String q = input.getText().toString().trim().toLowerCase(Locale.ROOT);
+                    if (TextUtils.isEmpty(q)) return;
+                    StringBuilder matches = new StringBuilder();
+                    int count = 0;
+                    for (String line : chatHistory) {
+                        if (line.toLowerCase(Locale.ROOT).contains(q)) {
+                            matches.append("• ").append(line).append("\n\n");
+                            count++;
+                        }
+                    }
+                    String out = count == 0 ? "No matches for \"" + q + "\"" : matches.toString().trim();
+                    new AlertDialog.Builder(this)
+                            .setTitle("Results (" + count + ")")
+                            .setMessage(out)
+                            .setPositiveButton("OK", null)
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private boolean isNetworkAvailable() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Network net = cm.getActiveNetwork();
+            if (net == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+            return caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+        }
+        return true;
     }
 
     @Override
@@ -236,6 +376,10 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     @Override
     protected void onPause() {
         super.onPause();
+        saveChatHistory();
+        if (voiceHelper != null) {
+            voiceHelper.pauseIfInCall();
+        }
         View root = findViewById(android.R.id.content);
         if (root != null) {
             MusaGoldenOverlayHelper.setPaused(root, true);
@@ -245,6 +389,9 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     @Override
     protected void onResume() {
         super.onResume();
+        if (voiceHelper != null) {
+            voiceHelper.pruneCacheIfOlderThan(24L * 60L * 60L * 1000L);
+        }
         View root = findViewById(android.R.id.content);
         if (root != null) {
             MusaGoldenOverlayHelper.setPaused(root, false);
@@ -253,11 +400,12 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
 
     @Override
     protected void onDestroy() {
-        if (tts != null) {
-            tts.stop();
-            tts.shutdown();
-            ttsReady = false;
+        saveChatHistory();
+        if (voiceHelper != null) {
+            voiceHelper.shutdown();
+            voiceHelper = null;
         }
+        aiExecutor.shutdownNow();
         View root = findViewById(android.R.id.content);
         if (root != null) {
             MusaGoldenOverlayHelper.detachAll(root);
@@ -265,18 +413,26 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         super.onDestroy();
     }
 
-    private void initTts() {
-        try {
-            tts = new TextToSpeech(this, status -> {
-                ttsReady = (status == TextToSpeech.SUCCESS);
-                if (ttsReady) {
-                    tts.setSpeechRate(ttsRate);
-                    tts.setPitch(ttsPitch);
-                }
-            });
-        } catch (Exception ignored) {
-            ttsReady = false;
-        }
+    private void initVoiceHelper() {
+        voiceHelper = new MusaVoiceHelper(this);
+        voiceHelper.applyVoiceMode(MusaVoiceHelper.VoiceMode.MUSA_SOFT);
+        voiceHelper.setMuted(!ttsEnabled);
+        voiceHelper.setVoiceListener(new MusaVoiceHelper.VoiceListener() {
+            @Override
+            public void onSpeakingStarted(String engine, String language) {
+                if (liveBtn != null) liveBtn.setText("Stop");
+            }
+
+            @Override
+            public void onSpeakingFinished() {
+                if (liveBtn != null) liveBtn.setText(ttsEnabled ? "Live" : "Mute");
+            }
+
+            @Override
+            public void onFallbackUsed(String reason) {
+                // Silent fallback to offline TTS
+            }
+        });
     }
 
     private void requestBasicPermissions() {
@@ -341,6 +497,51 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         }
     }
 
+    private void loadBookmarks(SharedPreferences prefs) {
+        bookmarks.clear();
+        String raw = prefs.getString(KEY_BOOKMARKS_JSON, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                String item = arr.optString(i, "");
+                if (!TextUtils.isEmpty(item)) bookmarks.add(item);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void saveBookmarks() {
+        JSONArray arr = new JSONArray();
+        for (String item : bookmarks) arr.put(item);
+        getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_BOOKMARKS_JSON, arr.toString()).apply();
+    }
+
+    private void saveChatHistory() {
+        JSONArray arr = new JSONArray();
+        int start = Math.max(0, chatHistory.size() - 60);
+        for (int i = start; i < chatHistory.size(); i++) {
+            arr.put(chatHistory.get(i));
+        }
+        getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_CHAT_SNAPSHOT, arr.toString()).apply();
+    }
+
+    private void restoreChatHistory(SharedPreferences prefs) {
+        String raw = prefs.getString(KEY_CHAT_SNAPSHOT, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                String entry = arr.optString(i, "");
+                if (TextUtils.isEmpty(entry)) continue;
+                boolean isUser = entry.startsWith("You: ");
+                String body = isUser ? entry.substring(5) : entry.replaceFirst("^[^:]+:\\s*", "");
+                addBubbleInternal(isUser ? "You" : "Musa", body, isUser, false);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void persistTrainingPair(String prompt, String reply, String tag, int rating, boolean auto) {
         try {
             JSONObject obj = new JSONObject();
@@ -349,6 +550,7 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
             obj.put("tag", tag);
             obj.put("rating", rating);
             obj.put("auto", auto);
+            obj.put("ts", System.currentTimeMillis());
             trainingMeta.put(obj);
             getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
                     .edit().putString(KEY_TRAINING_META, trainingMeta.toString()).apply();
@@ -357,6 +559,70 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
             }
         } catch (Exception ignored) {
         }
+    }
+
+    private String getSessionStatsJson() {
+        try {
+            return new JSONObject()
+                    .put("mode", activeMode)
+                    .put("langHint", replyLanguageHint)
+                    .put("model", resolveActiveModelName())
+                    .put("messages", chatHistory.size())
+                    .put("bookmarks", bookmarks.size())
+                    .put("trainingPairs", trainingMeta.length())
+                    .put("ttsEnabled", ttsEnabled)
+                    .toString(2);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private void exportTranscriptToClipboard() {
+        if (chatHistory.isEmpty()) {
+            Toast.makeText(this, "Transcript is empty", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String line : chatHistory) {
+            sb.append(line).append("\n\n");
+        }
+        copyToClipboard(sb.toString().trim());
+    }
+
+    private boolean handleSlashCommand(String rawText) {
+        if (TextUtils.isEmpty(rawText) || !rawText.startsWith("/")) return false;
+        String cmd = rawText.trim().toLowerCase(Locale.ROOT);
+        if ("/clear".equals(cmd)) {
+            onNewChatClicked();
+            Toast.makeText(this, "Chat cleared", Toast.LENGTH_SHORT).show();
+            return true;
+        }
+        if ("/export".equals(cmd)) {
+            exportTranscriptToClipboard();
+            return true;
+        }
+        if ("/retry".equals(cmd)) {
+            regenerateLastReply();
+            return true;
+        }
+        if ("/lang".equals(cmd)) {
+            cycleLanguageHint();
+            return true;
+        }
+        if ("/voice".equals(cmd)) {
+            String status = voiceHelper != null ? voiceHelper.getVoiceStatusJson() : "{}";
+            addBubble("Musa", status, false);
+            return true;
+        }
+        if ("/status".equals(cmd)) {
+            addBubble("Musa", getSessionStatsJson(), false);
+            return true;
+        }
+        if ("/help".equals(cmd)) {
+            addBubble("Musa", "Commands: /status, /voice, /lang, /retry, /export, /clear, /help | Voice: stop, mute, unmute, skip, repeat, test voice", false);
+            return true;
+        }
+        return false;
     }
 
     private Button makeRoundBtn(String text, int bgColor, int textColor) {
@@ -381,33 +647,49 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     private void addBubble(String sender, String text, boolean isUser) {
+        addBubbleInternal(sender, text, isUser, true);
+    }
+
+    private void addBubbleInternal(String sender, String text, boolean isUser, boolean recordHistory) {
         String entry = (isUser ? "You" : sender) + ": " + text;
-        chatHistory.add(entry);
+        if (recordHistory) {
+            chatHistory.add(entry);
+        }
 
-        TextView bubble = new TextView(this);
-        bubble.setText(entry);
-        bubble.setTextColor(TEXT_DARK);
-        bubble.setTextSize(14f);
-        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+        if (!isUser && voiceHelper != null) {
+            View card = voiceHelper.buildMessageCardWithSpeakButton(this, sender, text);
+            card.setOnLongClickListener(v -> {
+                showBubbleActions(text);
+                return true;
+            });
+            chatMessages.addView(card);
+        } else {
+            TextView bubble = new TextView(this);
+            bubble.setText(entry);
+            bubble.setTextColor(TEXT_DARK);
+            bubble.setTextSize(14f);
+            bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(isUser ? BG_GOLDEN_CARD : BG_GOLDEN_SOFT);
-        bg.setStroke(dp(1), GOLD_BORDER);
-        bubble.setBackground(bg);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(16));
+            bg.setColor(isUser ? BG_GOLDEN_CARD : BG_GOLDEN_SOFT);
+            bg.setStroke(dp(1), GOLD_BORDER);
+            bubble.setBackground(bg);
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.gravity = isUser ? Gravity.END : Gravity.START;
-        lp.setMargins(isUser ? dp(48) : 0, dp(5), isUser ? 0 : dp(48), dp(5));
-        bubble.setLayoutParams(lp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.gravity = isUser ? Gravity.END : Gravity.START;
+            lp.setMargins(isUser ? dp(48) : 0, dp(5), isUser ? 0 : dp(48), dp(5));
+            bubble.setLayoutParams(lp);
 
-        bubble.setOnLongClickListener(v -> {
-            showBubbleActions(text);
-            return true;
-        });
+            bubble.setOnLongClickListener(v -> {
+                showBubbleActions(text);
+                return true;
+            });
 
-        chatMessages.addView(bubble);
+            chatMessages.addView(bubble);
+        }
+
         MusaGoldenOverlayHelper.syncBubbleColors(chatMessages);
         chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
     }
@@ -415,7 +697,8 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     private void showBubbleActions(String text) {
         String[] options = {
                 "Copy text", "Speak aloud", "Share text",
-                "Bookmark", "Save as Training Reply", "Use as prompt", "Stop voice"
+                "Bookmark", "Save as Training Reply", "Use as prompt",
+                "Retry last", "Export transcript", "Stop voice"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Message options")
@@ -428,14 +711,19 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
                         shareText(text);
                     } else if (which == 3) {
                         bookmarks.add(text);
+                        saveBookmarks();
                         Toast.makeText(this, "Bookmarked (" + bookmarks.size() + ")", Toast.LENGTH_SHORT).show();
                     } else if (which == 4) {
                         persistTrainingPair(lastPrompt, text, "chat", 5, false);
                     } else if (which == 5) {
                         promptInput.setText(text);
                         promptInput.setSelection(text.length());
-                    } else if (which == 6 && tts != null) {
-                        tts.stop();
+                    } else if (which == 6) {
+                        regenerateLastReply();
+                    } else if (which == 7) {
+                        exportTranscriptToClipboard();
+                    } else if (which == 8 && voiceHelper != null) {
+                        voiceHelper.stop();
                     }
                 })
                 .show();
@@ -489,15 +777,22 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     private void toggleLiveVoice() {
+        if (voiceHelper != null && voiceHelper.isSpeaking()) {
+            voiceHelper.stop();
+            liveBtn.setText(ttsEnabled ? "Live" : "Mute");
+            return;
+        }
         ttsEnabled = !ttsEnabled;
         SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().putBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, ttsEnabled).apply();
+        if (voiceHelper != null) {
+            voiceHelper.setMuted(!ttsEnabled);
+        }
+        liveBtn.setText(ttsEnabled ? "Live" : "Mute");
         String msg = ttsEnabled ? "Voice reply ON" : "Voice reply OFF";
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         if (ttsEnabled && !TextUtils.isEmpty(lastReply)) {
             speakTextForLocale(lastReply, detectLocaleFromText(lastReply));
-        } else if (!ttsEnabled && tts != null) {
-            tts.stop();
         }
     }
 
@@ -513,20 +808,97 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         return "gemini-3.5-flash-lite";
     }
 
+    private String invokeGeminiSafely(String prompt, String mode, String langHint) {
+        try {
+            Class<?> clientClass = Class.forName("com.vlogai.assistant.GeminiClient");
+            for (Method m : clientClass.getDeclaredMethods()) {
+                if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+                String name = m.getName();
+                if (!"ask".equals(name) && !"sendPrompt".equals(name) && !"chat".equals(name) && !"generate".equals(name)) {
+                    continue;
+                }
+                Class<?>[] params = m.getParameterTypes();
+                Object res = null;
+                if (params.length == 4 && params[0] == Context.class) {
+                    res = m.invoke(null, this, prompt, mode, langHint);
+                } else if (params.length == 3 && params[0] == Context.class) {
+                    res = m.invoke(null, this, prompt, mode);
+                } else if (params.length == 2 && params[0] == Context.class) {
+                    res = m.invoke(null, this, prompt);
+                } else if (params.length == 1 && params[0] == String.class) {
+                    res = m.invoke(null, prompt);
+                }
+                if (res != null) {
+                    return String.valueOf(res);
+                }
+            }
+        } catch (Throwable t) {
+            return "Error: " + (t.getMessage() != null ? t.getMessage() : "GeminiClient invocation failed");
+        }
+        return "Error: GeminiClient entry method not found.";
+    }
+
     private void sendMessageFlow() {
-        String text = promptInput.getText().toString().trim();
-        if (TextUtils.isEmpty(text) && attachedUri == null) return;
-        lastPrompt = text;
-        addBubble("You", TextUtils.isEmpty(text) ? "[" + attachedType + "]" : text, true);
+        if (isSending) return;
+
+        String rawText = promptInput.getText().toString().trim();
+        Uri currentAttachment = attachedUri;
+        String currentType = attachedType;
+
+        if (TextUtils.isEmpty(rawText) && currentAttachment == null) return;
+
+        if (handleSlashCommand(rawText)) {
+            promptInput.setText("");
+            return;
+        }
+
+        if (voiceHelper != null && voiceHelper.handleVoiceCommand(this, rawText)) {
+            promptInput.setText("");
+            Toast.makeText(this, "Voice command executed", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (!isNetworkAvailable()) {
+            Toast.makeText(this, "No internet connection", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        lastPrompt = rawText;
+        String displayPrompt = TextUtils.isEmpty(rawText) ? "[" + currentType + "]" : rawText;
+        addBubble("You", displayPrompt, true);
         promptInput.setText("");
         clearAttachment();
 
-        String activeModel = resolveActiveModelName();
-        lastReply = "Musa (" + activeMode + " · " + activeModel + "): Ready.";
-        addBubble("Musa", lastReply, false);
-        if (ttsEnabled) {
-            speakTextForLocale(lastReply, detectLocaleFromText(lastReply));
+        String effectivePrompt = rawText;
+        if (currentAttachment != null) {
+            String mediaNote = "[Attached " + currentType + ": " + currentAttachment + "]";
+            effectivePrompt = TextUtils.isEmpty(rawText) ? mediaNote : (rawText + "\n" + mediaNote);
         }
+
+        isSending = true;
+        if (sendBtn != null) sendBtn.setEnabled(false);
+
+        final String promptToSend = effectivePrompt;
+        final String modeToUse = activeMode;
+        final String langHint = replyLanguageHint;
+
+        aiExecutor.execute(() -> {
+            String reply = invokeGeminiSafely(promptToSend, modeToUse, langHint);
+            final String finalReply = TextUtils.isEmpty(reply) ? "No response received." : reply.trim();
+            runOnUiThread(() -> {
+                isSending = false;
+                if (sendBtn != null) sendBtn.setEnabled(true);
+
+                lastReply = finalReply;
+                addBubble("Musa", finalReply, false);
+                persistTrainingPair(lastPrompt, finalReply, modeToUse, 4, true);
+                saveChatHistory();
+
+                if (ttsEnabled && voiceHelper != null && !finalReply.startsWith("Error:")) {
+                    speakTextForLocale(finalReply, detectLocaleFromText(finalReply));
+                }
+            });
+        });
     }
 
     private Locale detectLocaleFromText(String text) {
@@ -542,11 +914,12 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
     }
 
     private void speakTextForLocale(String text, Locale locale) {
-        if (!ttsReady || tts == null || TextUtils.isEmpty(text)) return;
-        tts.setLanguage(locale != null ? locale : Locale.US);
-        tts.setSpeechRate(ttsRate);
-        tts.setPitch(ttsPitch);
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "musa_utt");
+        if (voiceHelper == null || TextUtils.isEmpty(text)) return;
+        String lang = GeminiClient.detectLanguage(text);
+        if ("Auto".equals(lang) && locale != null) {
+            lang = locale.getLanguage().startsWith("ur") ? "Urdu" : "English";
+        }
+        voiceHelper.speakWithLanguage(this, text, lang);
     }
 
     @Override
@@ -589,6 +962,10 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         clearAttachment();
         lastPrompt = "";
         lastReply = "";
+        saveChatHistory();
+        if (voiceHelper != null) {
+            voiceHelper.stop();
+        }
     }
 
     @Override
@@ -601,8 +978,12 @@ public class MainActivity extends AppCompatActivity implements TopBarSettingsHel
         SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
         activeMode = prefs.getString(TopBarSettingsHelper.KEY_MODE, activeMode);
         ttsEnabled = prefs.getBoolean(TopBarSettingsHelper.KEY_TTS_ENABLED, ttsEnabled);
-        if (!ttsEnabled && tts != null) {
-            tts.stop();
+        if (voiceHelper != null) {
+            voiceHelper.setMuted(!ttsEnabled);
+            if (!ttsEnabled) voiceHelper.stop();
+        }
+        if (liveBtn != null) {
+            liveBtn.setText(ttsEnabled ? "Live" : "Mute");
         }
     }
 
