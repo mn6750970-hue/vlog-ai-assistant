@@ -1,7 +1,5 @@
 package com.vlogai.assistant;
 
-import android.animation.ObjectAnimator;
-import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
@@ -15,12 +13,14 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.SweepGradient;
 import android.graphics.Typeface;
-import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -31,8 +31,6 @@ import android.os.Bundle;
 import android.os.CountDownTimer;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -40,18 +38,16 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
-import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.VideoView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
 import org.json.JSONObject;
 
@@ -62,124 +58,44 @@ import java.util.Random;
 
 public class SplashActivity extends AppCompatActivity {
 
-    private static final long SPLASH_DURATION_MS = 5000L;
-    private static final int MAX_SPARKS = 380;
+    private static final long SPLASH_DURATION_MS = 6000L;
 
+    private static final String FALLBACK_PREFS_NAME = "vlogai_top_bar_prefs";
+    private static final String FALLBACK_KEY_MODE = "mode";
     private static final String KEY_LAUNCH_COUNT = "musa_launch_count";
     private static final String KEY_LAST_THEME_IDX = "musa_last_theme_idx";
     private static final String KEY_REPLY_LANG_HINT = "musa_reply_lang_hint";
     private static final String STATE_REMAINING_MS = "state_remaining_ms";
     private static final String STATE_PAUSED_BY_USER = "state_paused_by_user";
 
-    private static final int BG_WHITE = Color.parseColor("#FFFFFF");
-    private static final int TEXT_DARK = Color.parseColor("#1F1A11");
-    private static final int TEXT_MUTED = Color.parseColor("#6E5D3B");
-
     private static final EntryPalette[] PALETTES = {
-            new EntryPalette(
-                    "Royal Gold",
-                    Color.parseColor("#B8860B"),
-                    Color.parseColor("#D4AF37"),
-                    Color.parseColor("#FBF5E6"),
-                    Color.parseColor("#F3E3B3"),
-                    Color.parseColor("#FFF6DB"),
-                    new int[]{
-                            Color.parseColor("#D4AF37"), Color.parseColor("#FFB300"),
-                            Color.parseColor("#26C6DA"), Color.parseColor("#EC407A"),
-                            Color.parseColor("#7E57C2"), Color.parseColor("#66BB6A")
-                    }
-            ),
-            new EntryPalette(
-                    "Ruby Sunset",
-                    Color.parseColor("#C2185B"),
-                    Color.parseColor("#FF5252"),
-                    Color.parseColor("#FFF0F5"),
-                    Color.parseColor("#FFD6E4"),
-                    Color.parseColor("#FFE4EC"),
-                    new int[]{
-                            Color.parseColor("#FF1744"), Color.parseColor("#FF9100"),
-                            Color.parseColor("#FFEA00"), Color.parseColor("#D500F9"),
-                            Color.parseColor("#FF4081"), Color.parseColor("#00E5FF")
-                    }
-            ),
-            new EntryPalette(
-                    "Emerald Prism",
-                    Color.parseColor("#00897B"),
-                    Color.parseColor("#00BFA5"),
-                    Color.parseColor("#E8FDF9"),
-                    Color.parseColor("#B2F2E6"),
-                    Color.parseColor("#D8FFF7"),
-                    new int[]{
-                            Color.parseColor("#00E676"), Color.parseColor("#00B0FF"),
-                            Color.parseColor("#FFD600"), Color.parseColor("#AEEA00"),
-                            Color.parseColor("#1DE9B6"), Color.parseColor("#FF6D00")
-                    }
-            ),
-            new EntryPalette(
-                    "Violet Aurora",
-                    Color.parseColor("#5E35B1"),
-                    Color.parseColor("#9C27B0"),
-                    Color.parseColor("#F5EEFF"),
-                    Color.parseColor("#E1C9FF"),
-                    Color.parseColor("#F0E2FF"),
-                    new int[]{
-                            Color.parseColor("#7C4DFF"), Color.parseColor("#E040FB"),
-                            Color.parseColor("#00E5FF"), Color.parseColor("#FF4081"),
-                            Color.parseColor("#FFAB00"), Color.parseColor("#69F0AE")
-                    }
-            ),
-            new EntryPalette(
-                    "Ocean Pulse",
-                    Color.parseColor("#0277BD"),
-                    Color.parseColor("#00B0FF"),
-                    Color.parseColor("#EAF7FF"),
-                    Color.parseColor("#C5EAFF"),
-                    Color.parseColor("#DFF4FF"),
-                    new int[]{
-                            Color.parseColor("#00B0FF"), Color.parseColor("#00E5FF"),
-                            Color.parseColor("#1DE9B6"), Color.parseColor("#FFCA28"),
-                            Color.parseColor("#FF5252"), Color.parseColor("#7C4DFF")
-                    }
-            ),
-            new EntryPalette(
-                    "Copper Flame",
-                    Color.parseColor("#BF360C"),
-                    Color.parseColor("#FF7043"),
-                    Color.parseColor("#FFF3EC"),
-                    Color.parseColor("#FFD4BE"),
-                    Color.parseColor("#FFE7DA"),
-                    new int[]{
-                            Color.parseColor("#FF3D00"), Color.parseColor("#FFAB00"),
-                            Color.parseColor("#FFD740"), Color.parseColor("#00BFA5"),
-                            Color.parseColor("#FF4081"), Color.parseColor("#40C4FF")
-                    }
-            )
+            new EntryPalette("Royal Gold", Color.parseColor("#D4AF37"), Color.parseColor("#FFF6DB"),
+                    new int[]{0xFFFFD54F, 0xFFFF1744, 0xFFFF9100, 0xFF00E5FF, 0xFFE040FB, 0xFF00E676}),
+            new EntryPalette("Ruby Sunset", Color.parseColor("#FF5252"), Color.parseColor("#FFE4EC"),
+                    new int[]{0xFFFF1744, 0xFFFFAB00, 0xFFFFEA00, 0xFFE040FB, 0xFF00E5FF, 0xFFFF4081}),
+            new EntryPalette("Emerald Prism", Color.parseColor("#00BFA5"), Color.parseColor("#D8FFF7"),
+                    new int[]{0xFF00E676, 0xFFFFD54F, 0xFF00B0FF, 0xFFFF4081, 0xFF7C4DFF, 0xFF1DE9B6}),
+            new EntryPalette("Violet Aurora", Color.parseColor("#9C27B0"), Color.parseColor("#F0E2FF"),
+                    new int[]{0xFF7C4DFF, 0xFFE040FB, 0xFFFFD54F, 0xFF00E5FF, 0xFFFF4081, 0xFF69F0AE}),
+            new EntryPalette("Ocean Pulse", Color.parseColor("#00B0FF"), Color.parseColor("#DFF4FF"),
+                    new int[]{0xFF00E5FF, 0xFFFFD54F, 0xFF2979FF, 0xFF00E676, 0xFFFF4081, 0xFFD500F9}),
+            new EntryPalette("Copper Flame", Color.parseColor("#FF7043"), Color.parseColor("#FFE7DA"),
+                    new int[]{0xFFFF3D00, 0xFFFFD54F, 0xFFFFEA00, 0xFF00E5FF, 0xFFE040FB, 0xFF00E676})
     };
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private FrameLayout root;
-    private AuroraBackdropView auroraView;
-    private FlashBeamView flashBeamView;
-    private PrismShardView prismShardView;
-    private SparkBackgroundView sparkView;
-    private PulseWaveView pulseWaveView;
-    private HaloRingView haloRingView;
+    private VideoView introVideoView;
+    private TouchSparkOverlayView sparkOverlay;
+    private WingedRainbowFrameView musaWingFrame;
     private View screenFlashOverlay;
 
     private TextView timerBadge;
-    private TextView statusText;
-    private TextView hudBadge;
-    private TextView audioChip;
-    private ProgressBar progressBar;
     private CountDownTimer countDownTimer;
-    private ValueAnimator shimmerAnimator;
-    private ObjectAnimator pulseAnimator;
     private MediaPlayer introPlayer;
+    private AudioManager audioManager;
     private GestureDetector gestureDetector;
-
-    private final List<TextView> stagePills = new ArrayList<>();
-    private final boolean[] stagePopped = new boolean[4];
 
     private EntryPalette activePalette = PALETTES[0];
     private int activeThemeIndex = 0;
@@ -188,6 +104,7 @@ public class SplashActivity extends AppCompatActivity {
     private boolean timerPausedByUser = false;
     private boolean introAudioMuted = false;
     private boolean introAudioPresent = false;
+    private boolean introVideoPresent = false;
     private boolean networkOnline = false;
     private boolean launchedNext = false;
     private boolean activityPaused = false;
@@ -207,42 +124,40 @@ public class SplashActivity extends AppCompatActivity {
             timerPausedByUser = savedInstanceState.getBoolean(STATE_PAUSED_BY_USER, false);
         }
 
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+
         checkReadySignals();
         rotateEntryPalette();
         logLaunchCount();
         installBackGuard();
 
-        buildSplashScene();
+        buildVideoSplashScene();
     }
 
-    private void buildSplashScene() {
-        for (int i = 0; i < stagePopped.length; i++) {
-            stagePopped[i] = false;
-        }
+    private SharedPreferences getSettingsPrefs() {
+        return getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE);
+    }
 
+    private void buildVideoSplashScene() {
         root = new FrameLayout(this);
-        root.setBackgroundColor(BG_WHITE);
+        root.setBackgroundColor(Color.parseColor("#05070D"));
 
-        auroraView = new AuroraBackdropView(this, activePalette);
-        root.addView(auroraView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        introVideoView = new VideoView(this);
+        introVideoView.setMediaController(null);
+        root.addView(introVideoView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
-        flashBeamView = new FlashBeamView(this, activePalette);
-        root.addView(flashBeamView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        View bottomScrim = new View(this);
+        GradientDrawable scrimGrad = new GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{Color.argb(215, 5, 7, 13), Color.TRANSPARENT});
+        bottomScrim.setBackground(scrimGrad);
+        FrameLayout.LayoutParams scrimLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 600, Gravity.BOTTOM);
+        root.addView(bottomScrim, scrimLp);
 
-        prismShardView = new PrismShardView(this, activePalette);
-        root.addView(prismShardView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        sparkView = new SparkBackgroundView(this, activePalette);
-        root.addView(sparkView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        screenFlashOverlay = new View(this);
-        screenFlashOverlay.setBackgroundColor(activePalette.flashColor);
-        screenFlashOverlay.setAlpha(0f);
-        root.addView(screenFlashOverlay, new FrameLayout.LayoutParams(
+        sparkOverlay = new TouchSparkOverlayView(this, activePalette.burstColors);
+        root.addView(sparkOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -257,30 +172,25 @@ public class SplashActivity extends AppCompatActivity {
             if (gestureDetector != null) {
                 gestureDetector.onTouchEvent(event);
             }
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-                int idx = event.getActionIndex();
-                float tx = event.getX(idx);
-                float ty = event.getY(idx);
-                if (sparkView != null) {
-                    sparkView.spawnWideRainbowBurst(tx, ty, action == MotionEvent.ACTION_POINTER_DOWN ? 140 : 110);
-                }
-                if (flashBeamView != null) {
-                    flashBeamView.triggerPulse(tx, ty);
-                }
-                triggerScreenFlash(action == MotionEvent.ACTION_POINTER_DOWN ? 0.42f : 0.30f, 220L);
-                triggerLightVibration(18L);
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && sparkOverlay != null) {
+                sparkOverlay.burst(event.getX(), event.getY());
             }
             return false;
         });
 
+        screenFlashOverlay = new View(this);
+        screenFlashOverlay.setBackgroundColor(activePalette.flashColor);
+        screenFlashOverlay.setAlpha(0f);
+        root.addView(screenFlashOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         TextView skipBtn = new TextView(this);
         skipBtn.setText("Skip");
-        skipBtn.setTextColor(TEXT_DARK);
+        skipBtn.setTextColor(Color.WHITE);
         skipBtn.setTextSize(13f);
         skipBtn.setTypeface(Typeface.DEFAULT_BOLD);
         skipBtn.setPadding(30, 14, 30, 14);
-        skipBtn.setBackground(makeGlassChipBg(activePalette.softBg, activePalette.bright, 38f, 2));
+        skipBtn.setBackground(makeChipBg(activePalette.accent));
         skipBtn.setOnClickListener(v -> openMainDashboard());
 
         FrameLayout.LayoutParams skipLp = new FrameLayout.LayoutParams(
@@ -291,11 +201,11 @@ public class SplashActivity extends AppCompatActivity {
 
         timerBadge = new TextView(this);
         timerBadge.setText(((remainingMs + 999L) / 1000L) + "s");
-        timerBadge.setTextColor(activePalette.accent);
+        timerBadge.setTextColor(Color.WHITE);
         timerBadge.setTextSize(15f);
         timerBadge.setTypeface(Typeface.DEFAULT_BOLD);
         timerBadge.setPadding(30, 14, 30, 14);
-        timerBadge.setBackground(makeGlassChipBg(activePalette.softBg, activePalette.accent, 42f, 2));
+        timerBadge.setBackground(makeChipBg(activePalette.accent));
         timerBadge.setOnClickListener(v -> toggleUserPause());
         timerBadge.setOnLongClickListener(v -> {
             toggleIntroAudioMute();
@@ -308,171 +218,165 @@ public class SplashActivity extends AppCompatActivity {
         timerLp.setMargins(34, 88, 34, 0);
         root.addView(timerBadge, timerLp);
 
-        LinearLayout centerBox = new LinearLayout(this);
-        centerBox.setOrientation(LinearLayout.VERTICAL);
-        centerBox.setGravity(Gravity.CENTER);
-        centerBox.setAlpha(0f);
-        centerBox.setScaleX(0.65f);
-        centerBox.setScaleY(0.65f);
+        Drawable customFrame = loadOptionalDrawable("gold_wing_frame");
+        Drawable centerAvatar = loadOptionalDrawable("musa_frame_avatar");
+        musaWingFrame = new WingedRainbowFrameView(
+                this, "موسیٰ", activePalette.burstColors, customFrame, centerAvatar);
+        musaWingFrame.setOnClickListener(v -> showDiagnosticsDialog());
 
-        TextView vipChip = new TextView(this);
-        vipChip.setText("APP MUSA  •  " + activePalette.name.toUpperCase());
-        vipChip.setTextColor(TEXT_DARK);
-        vipChip.setTextSize(11f);
-        vipChip.setTypeface(Typeface.DEFAULT_BOLD);
-        vipChip.setPadding(28, 10, 28, 10);
-        vipChip.setBackground(makeGlassChipBg(activePalette.cardBg, activePalette.bright, 28f, 2));
-        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chipLp.setMargins(0, 0, 0, 16);
-        centerBox.addView(vipChip, chipLp);
-
-        FrameLayout logoHolder = new FrameLayout(this);
-        pulseWaveView = new PulseWaveView(this, activePalette);
-        logoHolder.addView(pulseWaveView, new FrameLayout.LayoutParams(420, 420, Gravity.CENTER));
-
-        haloRingView = new HaloRingView(this, activePalette);
-        logoHolder.addView(haloRingView, new FrameLayout.LayoutParams(340, 340, Gravity.CENTER));
-
-        TextView logoBadge = new TextView(this);
-        logoBadge.setText("M");
-        logoBadge.setTextColor(BG_WHITE);
-        logoBadge.setTextSize(52f);
-        logoBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        logoBadge.setGravity(Gravity.CENTER);
-
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setShape(GradientDrawable.OVAL);
-        badgeBg.setColor(activePalette.accent);
-        badgeBg.setStroke(7, activePalette.bright);
-        logoBadge.setBackground(badgeBg);
-        logoHolder.addView(logoBadge, new FrameLayout.LayoutParams(232, 232, Gravity.CENTER));
-
-        centerBox.addView(logoHolder, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView title = new TextView(this);
-        title.setText("اے آئی موسیٰ");
-        title.setTextColor(activePalette.accent);
-        title.setTextSize(40f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setPadding(0, 14, 0, 6);
-        setupThemeShimmer(title);
-        centerBox.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText(activePalette.name + " Edition");
-        subtitle.setTextColor(TEXT_MUTED);
-        subtitle.setTextSize(15f);
-        subtitle.setTypeface(Typeface.DEFAULT_BOLD);
-        centerBox.addView(subtitle);
-
-        hudBadge = new TextView(this);
-        hudBadge.setText(buildHudLine());
-        hudBadge.setTextColor(TEXT_DARK);
-        hudBadge.setTextSize(11f);
-        hudBadge.setPadding(26, 9, 26, 9);
-        hudBadge.setBackground(makeGlassChipBg(activePalette.softBg, activePalette.bright, 26f, 1));
-        LinearLayout.LayoutParams hudLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hudLp.setMargins(0, 14, 0, 0);
-        centerBox.addView(hudBadge, hudLp);
-
-        FrameLayout.LayoutParams centerLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        centerLp.gravity = Gravity.CENTER;
-        root.addView(centerBox, centerLp);
-
-        LinearLayout bottomBox = new LinearLayout(this);
-        bottomBox.setOrientation(LinearLayout.VERTICAL);
-        bottomBox.setGravity(Gravity.CENTER);
-        bottomBox.setPadding(52, 0, 52, 76);
-        bottomBox.setTranslationY(90f);
-        bottomBox.setAlpha(0f);
-
-        bottomBox.addView(buildStageRow());
-
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progressBar.setMax(100);
-        progressBar.setProgress(100);
-
-        GradientDrawable track = new GradientDrawable();
-        track.setCornerRadius(14f);
-        track.setColor(activePalette.softBg);
-
-        GradientDrawable fill = new GradientDrawable();
-        fill.setCornerRadius(14f);
-        fill.setColor(activePalette.accent);
-
-        ClipDrawable clip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
-        LayerDrawable layer = new LayerDrawable(new Drawable[]{track, clip});
-        layer.setId(0, android.R.id.background);
-        layer.setId(1, android.R.id.progress);
-        progressBar.setProgressDrawable(layer);
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 16);
-        pbLp.topMargin = 14;
-        bottomBox.addView(progressBar, pbLp);
-
-        statusText = new TextView(this);
-        statusText.setText(getDeviceHealthSummary());
-        statusText.setTextColor(TEXT_MUTED);
-        statusText.setTextSize(12f);
-        statusText.setPadding(0, 12, 0, 8);
-        bottomBox.addView(statusText);
-
-        bottomBox.addView(buildActionChipsRow());
-
-        TextView buildTag = new TextView(this);
-        buildTag.setText("Tap: Burst • Multi-Touch: Wave • Timer: Pause • Double-tap: Enter");
-        buildTag.setTextColor(TEXT_MUTED);
-        buildTag.setTextSize(11f);
-        buildTag.setPadding(0, 10, 0, 0);
-        bottomBox.addView(buildTag);
-
-        FrameLayout.LayoutParams bottomLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bottomLp.gravity = Gravity.BOTTOM;
-        root.addView(bottomBox, bottomLp);
+        FrameLayout.LayoutParams frameLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 460);
+        frameLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        frameLp.setMargins(20, 0, 20, 96);
+        root.addView(musaWingFrame, frameLp);
 
         setContentView(root);
-        playIntroAudioIfAvailable();
-        runGrandOpeningSequence(centerBox, bottomBox);
+        playIntroVideoOrAudio();
 
         if (!timerPausedByUser) {
             startCountdown(Math.max(500L, remainingMs));
-        } else {
-            statusText.setText("Paused — tap timer to resume");
         }
     }
 
-    private GradientDrawable makeGlassChipBg(int fillColor, int strokeColor, float radius, int strokeWidth) {
+    private int resolveTigerVideoResId() {
+        int resId = getResources().getIdentifier("tiger", "raw", getPackageName());
+        if (resId == 0) {
+            resId = getResources().getIdentifier("tiger_intro", "raw", getPackageName());
+        }
+        if (resId == 0) {
+            resId = getResources().getIdentifier("musa_intro", "raw", getPackageName());
+        }
+        return resId;
+    }
+
+    private void applyAudioAttributes(MediaPlayer mp) {
+        if (mp == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build());
+            } else {
+                //noinspection deprecation
+                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void requestTransientAudioFocus() {
+        if (audioManager == null || introAudioMuted) return;
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                //noinspection deprecation
+                audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void abandonTransientAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                //noinspection deprecation
+                audioManager.abandonAudioFocus(null);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private Drawable loadOptionalDrawable(String name) {
+        try {
+            int id = getResources().getIdentifier(name, "drawable", getPackageName());
+            if (id != 0) {
+                return ContextCompat.getDrawable(this, id);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private GradientDrawable makeChipBg(int strokeColor) {
         GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(radius);
-        bg.setColor(Color.argb(235, Color.red(fillColor), Color.green(fillColor), Color.blue(fillColor)));
-        bg.setStroke(strokeWidth, strokeColor);
+        bg.setCornerRadius(40f);
+        bg.setColor(Color.argb(175, 10, 14, 24));
+        bg.setStroke(3, strokeColor);
         return bg;
     }
 
-    private void cycleThemeNow() {
-        cleanupVisuals();
-        activeThemeIndex = (activeThemeIndex + 1) % PALETTES.length;
-        activePalette = PALETTES[activeThemeIndex];
-        try {
-            getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit().putInt(KEY_LAST_THEME_IDX, activeThemeIndex).apply();
-        } catch (Throwable ignored) {
+    private void playIntroVideoOrAudio() {
+        int videoResId = resolveTigerVideoResId();
+        introVideoPresent = videoResId != 0;
+
+        if (introVideoPresent && introVideoView != null) {
+            try {
+                introVideoView.setVisibility(View.VISIBLE);
+                Uri uri = Uri.parse("android.resource://" + getPackageName() + "/" + videoResId);
+                introVideoView.setVideoURI(uri);
+                introVideoView.setOnPreparedListener(mp -> {
+                    if (launchedNext || isFinishing()) return;
+                    introPlayer = mp;
+                    mp.setLooping(false);
+                    applyAudioAttributes(mp);
+                    try {
+                        mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
+                    } catch (Throwable ignored) {
+                    }
+                    float vol = introAudioMuted ? 0f : 1f;
+                    mp.setVolume(vol, vol);
+                    requestTransientAudioFocus();
+                    if (!timerPausedByUser) {
+                        introVideoView.start();
+                    }
+                });
+                introVideoView.setOnCompletionListener(mp -> {
+                    if (!launchedNext) openMainDashboard();
+                });
+                introVideoView.setOnErrorListener((mp, what, extra) -> {
+                    introVideoView.setVisibility(View.GONE);
+                    playIntroAudioIfAvailable();
+                    return true;
+                });
+                return;
+            } catch (Throwable ignored) {
+                introVideoView.setVisibility(View.GONE);
+            }
         }
-        remainingMs = SPLASH_DURATION_MS;
-        timerPausedByUser = false;
-        buildSplashScene();
-        Toast.makeText(this, "Theme: " + activePalette.name, Toast.LENGTH_SHORT).show();
+        if (introVideoView != null) {
+            introVideoView.setVisibility(View.GONE);
+        }
+        playIntroAudioIfAvailable();
+    }
+
+    private void playIntroAudioIfAvailable() {
+        try {
+            int resId = getResources().getIdentifier("musa_intro", "raw", getPackageName());
+            if (resId == 0) return;
+            Uri uri = Uri.parse("android.resource://" + getPackageName() + "/" + resId);
+            introPlayer = new MediaPlayer();
+            applyAudioAttributes(introPlayer);
+            introPlayer.setDataSource(this, uri);
+            float vol = introAudioMuted ? 0f : 1f;
+            introPlayer.setVolume(vol, vol);
+            introPlayer.setOnCompletionListener(mp -> releaseIntroAudio());
+            introPlayer.setOnErrorListener((mp, what, extra) -> {
+                releaseIntroAudio();
+                return true;
+            });
+            requestTransientAudioFocus();
+            introPlayer.prepare();
+            introPlayer.start();
+        } catch (Throwable ignored) {
+            releaseIntroAudio();
+        }
     }
 
     private void rotateEntryPalette() {
         try {
-            SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences prefs = getSettingsPrefs();
             int lastIdx = prefs.getInt(KEY_LAST_THEME_IDX, -1);
             int nextIdx = (lastIdx + 1 + new Random().nextInt(PALETTES.length - 1)) % PALETTES.length;
             if (nextIdx == lastIdx) {
@@ -505,177 +409,133 @@ public class SplashActivity extends AppCompatActivity {
         }
     }
 
-    private void runGrandOpeningSequence(View centerBox, View bottomBox) {
-        triggerScreenFlash(0.72f, 460L);
-        triggerLightVibration(32L);
-
-        root.post(() -> {
-            float w = root.getWidth();
-            float h = root.getHeight();
-            float cx = w * 0.5f;
-            float cy = h * 0.46f;
-            if (sparkView != null) {
-                sparkView.clearAll();
-                sparkView.spawnWideRainbowBurst(cx, cy, 190);
-                mainHandler.postDelayed(() -> sparkView.spawnWideRainbowBurst(w * 0.22f, h * 0.28f, 80), 320L);
-                mainHandler.postDelayed(() -> sparkView.spawnWideRainbowBurst(w * 0.78f, h * 0.72f, 80), 620L);
+    private void startCountdown(long durationMs) {
+        if (countDownTimer != null) countDownTimer.cancel();
+        countDownTimer = new CountDownTimer(durationMs, 100L) {
+            @Override
+            public void onTick(long millisUntilFinished) {
+                remainingMs = millisUntilFinished;
+                long secondsLeft = (millisUntilFinished + 999L) / 1000L;
+                timerBadge.setText(secondsLeft + "s");
+                if (musaWingFrame != null) {
+                    musaWingFrame.setProgress(Math.max(0f, Math.min(1f, millisUntilFinished / (float) SPLASH_DURATION_MS)));
+                }
             }
-            if (flashBeamView != null) {
-                flashBeamView.triggerPulse(cx, cy);
+
+            @Override
+            public void onFinish() {
+                remainingMs = 0L;
+                timerBadge.setText("0s");
+                if (musaWingFrame != null) musaWingFrame.setProgress(0f);
+                openMainDashboard();
             }
-        });
-
-        centerBox.animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(680L)
-                .setInterpolator(new OvershootInterpolator(1.15f))
-                .withEndAction(() -> {
-                    pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
-                            centerBox,
-                            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.97f, 1.04f),
-                            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.97f, 1.04f)
-                    );
-                    pulseAnimator.setDuration(980L);
-                    pulseAnimator.setRepeatCount(ObjectAnimator.INFINITE);
-                    pulseAnimator.setRepeatMode(ObjectAnimator.REVERSE);
-                    pulseAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
-                    pulseAnimator.start();
-                })
-                .start();
-
-        bottomBox.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(220L)
-                .setDuration(560L)
-                .setInterpolator(new AccelerateDecelerateInterpolator())
-                .start();
+        }.start();
     }
 
-    private void triggerScreenFlash(float peakAlpha, long durationMs) {
-        if (screenFlashOverlay == null) return;
-        screenFlashOverlay.animate().cancel();
-        screenFlashOverlay.setAlpha(peakAlpha);
-        screenFlashOverlay.animate()
-                .alpha(0f)
-                .setDuration(durationMs)
-                .setInterpolator(new AccelerateDecelerateInterpolator())
-                .start();
-    }
-
-    private LinearLayout buildStageRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-        stagePills.clear();
-
-        String[] stages = {"Core", "Voice", "Keys", "UI"};
-        for (int i = 0; i < stages.length; i++) {
-            TextView pill = new TextView(this);
-            pill.setText(stages[i]);
-            pill.setTextSize(11f);
-            pill.setTypeface(Typeface.DEFAULT_BOLD);
-            pill.setPadding(20, 7, 20, 7);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.leftMargin = 10;
-            pill.setLayoutParams(lp);
-            styleStagePill(pill, false);
-            stagePills.add(pill);
-            row.addView(pill);
-        }
-        return row;
-    }
-
-    private void styleStagePill(TextView pill, boolean active) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(22f);
-        bg.setColor(active ? activePalette.cardBg : activePalette.softBg);
-        bg.setStroke(active ? 2 : 1, active ? activePalette.accent : activePalette.bright);
-        pill.setBackground(bg);
-        pill.setTextColor(active ? activePalette.accent : TEXT_MUTED);
-    }
-
-    private void updateStageProgress(long millisUntilFinished) {
-        int activeIdx = 0;
-        if (millisUntilFinished <= 1200L) activeIdx = 3;
-        else if (millisUntilFinished <= 2500L) activeIdx = 2;
-        else if (millisUntilFinished <= 3800L) activeIdx = 1;
-
-        for (int i = 0; i < stagePills.size(); i++) {
-            boolean active = i <= activeIdx;
-            TextView pill = stagePills.get(i);
-            styleStagePill(pill, active);
-            if (active && !stagePopped[i]) {
-                stagePopped[i] = true;
-                pill.setScaleX(0.82f);
-                pill.setScaleY(0.82f);
-                pill.animate().scaleX(1.06f).scaleY(1.06f).setDuration(180L)
-                        .withEndAction(() -> pill.animate().scaleX(1f).scaleY(1f).setDuration(120L).start())
-                        .start();
+    private void toggleUserPause() {
+        if (launchedNext) return;
+        timerPausedByUser = !timerPausedByUser;
+        if (timerPausedByUser) {
+            if (countDownTimer != null) countDownTimer.cancel();
+            if (introVideoView != null && introVideoView.isPlaying()) introVideoView.pause();
+            if (introPlayer != null && !introVideoPresent && introPlayer.isPlaying()) introPlayer.pause();
+            Toast.makeText(this, "Paused", Toast.LENGTH_SHORT).show();
+        } else {
+            if (introVideoView != null && introVideoPresent) {
+                try { introVideoView.start(); } catch (Throwable ignored) {}
+            } else if (introPlayer != null) {
+                try { introPlayer.start(); } catch (Throwable ignored) {}
             }
+            startCountdown(Math.max(500L, remainingMs));
+            Toast.makeText(this, "Resumed", Toast.LENGTH_SHORT).show();
         }
     }
 
-    private LinearLayout buildActionChipsRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-
-        TextView diagChip = makeActionChip("Diag");
-        diagChip.setOnClickListener(v -> showDiagnosticsDialog());
-        row.addView(diagChip);
-
-        audioChip = makeActionChip(introAudioPresent ? (introAudioMuted ? "Audio: Off" : "Audio: On") : "Audio: None");
-        audioChip.setOnClickListener(v -> toggleIntroAudioMute());
-        LinearLayout.LayoutParams aLp = (LinearLayout.LayoutParams) audioChip.getLayoutParams();
-        aLp.leftMargin = 10;
-        row.addView(audioChip);
-
-        TextView resetChip = makeActionChip("Reset 5s");
-        resetChip.setOnClickListener(v -> resetCountdownToFull());
-        LinearLayout.LayoutParams rLp = (LinearLayout.LayoutParams) resetChip.getLayoutParams();
-        rLp.leftMargin = 10;
-        row.addView(resetChip);
-
-        return row;
-    }
-
-    private TextView makeActionChip(String text) {
-        TextView chip = new TextView(this);
-        chip.setText(text);
-        chip.setTextColor(TEXT_DARK);
-        chip.setTextSize(11f);
-        chip.setTypeface(Typeface.DEFAULT_BOLD);
-        chip.setPadding(22, 8, 22, 8);
-        chip.setBackground(makeGlassChipBg(activePalette.softBg, activePalette.bright, 22f, 1));
-        chip.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return chip;
-    }
-
-    private String buildHudLine() {
-        String net = networkOnline ? "Online" : "Offline";
-        String ram = freeRamMb > 0L ? (freeRamMb + "MB") : "N/A";
-        return "Theme: " + activePalette.name + "  •  " + net + "  •  RAM: " + ram;
+    private void toggleIntroAudioMute() {
+        introAudioMuted = !introAudioMuted;
+        if (introPlayer != null) {
+            try {
+                float vol = introAudioMuted ? 0f : 1f;
+                introPlayer.setVolume(vol, vol);
+            } catch (Throwable ignored) {}
+        }
+        if (introAudioMuted) {
+            abandonTransientAudioFocus();
+        } else {
+            requestTransientAudioFocus();
+        }
+        Toast.makeText(this, introAudioMuted ? "Audio: Off" : "Audio: On", Toast.LENGTH_SHORT).show();
     }
 
     private void showDiagnosticsDialog() {
         boolean pausedBefore = timerPausedByUser;
-        if (!pausedBefore) {
-            toggleUserPause();
-        }
+        if (!pausedBefore) toggleUserPause();
         new AlertDialog.Builder(this)
                 .setTitle("App Musa Diagnostics")
                 .setMessage(getSplashTelemetryJson())
-                .setPositiveButton("Next Theme", (d, w) -> cycleThemeNow())
-                .setNeutralButton("Resume", (d, w) -> {
+                .setPositiveButton("Resume", (d, w) -> {
                     if (timerPausedByUser) toggleUserPause();
                 })
                 .setNegativeButton("Enter App", (d, w) -> openMainDashboard())
                 .show();
+    }
+
+    public String getSplashTelemetryJson() {
+        try {
+            return new JSONObject()
+                    .put("launchCount", launchCount)
+                    .put("theme", activePalette.name)
+                    .put("mode", engineModeLabel)
+                    .put("langHint", langHintLabel)
+                    .put("online", networkOnline)
+                    .put("freeRamMb", freeRamMb)
+                    .put("introVideoPresent", introVideoPresent)
+                    .put("introAudioPresent", introAudioPresent)
+                    .put("audioMuted", introAudioMuted)
+                    .put("remainingMs", remainingMs)
+                    .put("paused", timerPausedByUser)
+                    .toString(2);
+        } catch (Throwable ignored) {
+            return "{}";
+        }
+    }
+
+    private void checkReadySignals() {
+        try {
+            SharedPreferences prefs = getSettingsPrefs();
+            engineModeLabel = prefs.getString(FALLBACK_KEY_MODE, "Auto");
+            langHintLabel = prefs.getString(KEY_REPLY_LANG_HINT, "Auto");
+        } catch (Throwable ignored) {}
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                freeRamMb = mi.availMem / (1024L * 1024L);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network net = cm.getActiveNetwork();
+                NetworkCapabilities caps = net != null ? cm.getNetworkCapabilities(net) : null;
+                networkOnline = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+            }
+        } catch (Throwable ignored) {}
+        introAudioPresent = getResources().getIdentifier("musa_intro", "raw", getPackageName()) != 0;
+        introVideoPresent = resolveTigerVideoResId() != 0;
+    }
+
+    private void logLaunchCount() {
+        try {
+            SharedPreferences prefs = getSettingsPrefs();
+            launchCount = prefs.getInt(KEY_LAUNCH_COUNT, 0) + 1;
+            prefs.edit().putInt(KEY_LAUNCH_COUNT, launchCount).apply();
+        } catch (Throwable ignored) {
+            launchCount = 1;
+        }
     }
 
     private void installBackGuard() {
@@ -694,279 +554,40 @@ public class SplashActivity extends AppCompatActivity {
         outState.putBoolean(STATE_PAUSED_BY_USER, timerPausedByUser);
     }
 
-    private void checkReadySignals() {
-        try {
-            SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-            engineModeLabel = prefs.getString(TopBarSettingsHelper.KEY_MODE, "Auto");
-            langHintLabel = prefs.getString(KEY_REPLY_LANG_HINT, "Auto");
-        } catch (Throwable ignored) {
-            engineModeLabel = "Auto";
-            langHintLabel = "Auto";
-        }
-        try {
-            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-            if (am != null) {
-                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-                am.getMemoryInfo(mi);
-                freeRamMb = mi.availMem / (1024L * 1024L);
-            }
-        } catch (Throwable ignored) {
-            freeRamMb = 0L;
-        }
-        try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Network net = cm.getActiveNetwork();
-                NetworkCapabilities caps = net != null ? cm.getNetworkCapabilities(net) : null;
-                networkOnline = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
-            } else {
-                networkOnline = true;
-            }
-        } catch (Throwable ignored) {
-            networkOnline = false;
-        }
-        introAudioPresent = getResources().getIdentifier("musa_intro", "raw", getPackageName()) != 0;
-    }
-
-    private String getDeviceHealthSummary() {
-        String ramPart = freeRamMb > 0L ? (" · " + freeRamMb + "MB free") : "";
-        return "AI Engine (" + engineModeLabel + " · " + langHintLabel + ramPart + ")";
-    }
-
-    private void logLaunchCount() {
-        try {
-            SharedPreferences prefs = getSharedPreferences(TopBarSettingsHelper.PREFS_NAME, Context.MODE_PRIVATE);
-            launchCount = prefs.getInt(KEY_LAUNCH_COUNT, 0) + 1;
-            prefs.edit().putInt(KEY_LAUNCH_COUNT, launchCount).apply();
-        } catch (Throwable ignored) {
-            launchCount = 1;
-        }
-    }
-
-    public void resetCountdownToFull() {
-        remainingMs = SPLASH_DURATION_MS;
-        timerPausedByUser = false;
-        triggerScreenFlash(0.45f, 240L);
-        if (sparkView != null && root != null) {
-            sparkView.spawnWideRainbowBurst(root.getWidth() * 0.5f, root.getHeight() * 0.46f, 150);
-        }
-        startCountdown(remainingMs);
-        Toast.makeText(this, "Timer reset to 5s", Toast.LENGTH_SHORT).show();
-    }
-
-    public String getSplashTelemetryJson() {
-        try {
-            return new JSONObject()
-                    .put("launchCount", launchCount)
-                    .put("theme", activePalette.name)
-                    .put("themeIndex", activeThemeIndex)
-                    .put("mode", engineModeLabel)
-                    .put("langHint", langHintLabel)
-                    .put("online", networkOnline)
-                    .put("freeRamMb", freeRamMb)
-                    .put("introAudioPresent", introAudioPresent)
-                    .put("audioMuted", introAudioMuted)
-                    .put("remainingMs", remainingMs)
-                    .put("paused", timerPausedByUser)
-                    .toString(2);
-        } catch (Throwable ignored) {
-            return "{}";
-        }
-    }
-
-    private void toggleIntroAudioMute() {
-        introAudioMuted = !introAudioMuted;
-        if (introPlayer != null) {
-            try {
-                float vol = introAudioMuted ? 0f : 1f;
-                introPlayer.setVolume(vol, vol);
-            } catch (Throwable ignored) {
-            }
-        }
-        if (audioChip != null) {
-            audioChip.setText(introAudioPresent ? (introAudioMuted ? "Audio: Off" : "Audio: On") : "Audio: None");
-        }
-        Toast.makeText(this, introAudioMuted ? "Intro audio muted" : "Intro audio unmuted", Toast.LENGTH_SHORT).show();
-    }
-
-    private void playIntroAudioIfAvailable() {
-        try {
-            int resId = getResources().getIdentifier("musa_intro", "raw", getPackageName());
-            if (resId == 0) return;
-            Uri uri = Uri.parse("android.resource://" + getPackageName() + "/" + resId);
-            introPlayer = new MediaPlayer();
-            introPlayer.setDataSource(this, uri);
-            float vol = introAudioMuted ? 0f : 1f;
-            introPlayer.setVolume(vol, vol);
-            introPlayer.setOnCompletionListener(mp -> releaseIntroAudio());
-            introPlayer.setOnErrorListener((mp, what, extra) -> {
-                releaseIntroAudio();
-                return true;
-            });
-            introPlayer.prepare();
-            introPlayer.start();
-        } catch (Throwable ignored) {
-            releaseIntroAudio();
-        }
-    }
-
-    private void fadeOutIntroAudio() {
-        if (introPlayer == null || introAudioMuted) {
-            releaseIntroAudio();
-            return;
-        }
-        final float[] vol = {1.0f};
-        Runnable step = new Runnable() {
-            @Override
-            public void run() {
-                if (introPlayer == null) return;
-                vol[0] -= 0.25f;
-                if (vol[0] <= 0.05f) {
-                    releaseIntroAudio();
-                } else {
-                    try {
-                        introPlayer.setVolume(vol[0], vol[0]);
-                        mainHandler.postDelayed(this, 45L);
-                    } catch (Throwable ignored) {
-                        releaseIntroAudio();
-                    }
-                }
-            }
-        };
-        mainHandler.post(step);
-    }
-
     private void releaseIntroAudio() {
         mainHandler.removeCallbacksAndMessages(null);
-        if (introPlayer != null) {
+        abandonTransientAudioFocus();
+        if (introVideoView != null) {
+            try { introVideoView.stopPlayback(); } catch (Throwable ignored) {}
+            introVideoView = null;
+        }
+        if (introPlayer != null && !introVideoPresent) {
             try {
                 if (introPlayer.isPlaying()) introPlayer.stop();
                 introPlayer.release();
-            } catch (Throwable ignored) {
-            }
-            introPlayer = null;
+            } catch (Throwable ignored) {}
         }
-    }
-
-    private void toggleUserPause() {
-        if (launchedNext) return;
-        timerPausedByUser = !timerPausedByUser;
-        if (timerPausedByUser) {
-            if (countDownTimer != null) countDownTimer.cancel();
-            if (introPlayer != null && introPlayer.isPlaying()) introPlayer.pause();
-            statusText.setText("Paused — tap timer to resume");
-            triggerLightVibration(18L);
-        } else {
-            if (introPlayer != null) {
-                try {
-                    introPlayer.start();
-                } catch (Throwable ignored) {
-                }
-            }
-            startCountdown(Math.max(500L, remainingMs));
-            triggerLightVibration(18L);
-        }
-    }
-
-    private void startCountdown(long durationMs) {
-        if (countDownTimer != null) {
-            countDownTimer.cancel();
-        }
-        countDownTimer = new CountDownTimer(durationMs, 50L) {
-            @Override
-            public void onTick(long millisUntilFinished) {
-                remainingMs = millisUntilFinished;
-                long secondsLeft = (millisUntilFinished + 999L) / 1000L;
-                timerBadge.setText(secondsLeft + "s");
-
-                int pct = (int) ((millisUntilFinished * 100L) / SPLASH_DURATION_MS);
-                progressBar.setProgress(Math.max(0, Math.min(100, pct)));
-                updateStageProgress(millisUntilFinished);
-
-                if (millisUntilFinished > 3800L) {
-                    statusText.setText("Booting Core Engine (#" + launchCount + ")...");
-                } else if (millisUntilFinished > 2500L) {
-                    statusText.setText("Warming Voice & Audio Pipeline...");
-                } else if (millisUntilFinished > 1200L) {
-                    statusText.setText("Verifying Keys & Routing...");
-                } else {
-                    statusText.setText("Launching App Musa...");
-                }
-            }
-
-            @Override
-            public void onFinish() {
-                remainingMs = 0L;
-                timerBadge.setText("0s");
-                progressBar.setProgress(0);
-                updateStageProgress(0L);
-                openMainDashboard();
-            }
-        }.start();
-    }
-
-    private void setupThemeShimmer(TextView title) {
-        title.post(() -> {
-            float width = title.getPaint().measureText(title.getText().toString());
-            if (width <= 0f) return;
-
-            int[] colors = activePalette.burstColors;
-            LinearGradient shader = new LinearGradient(
-                    -width, 0f, 0f, 0f,
-                    new int[]{
-                            activePalette.accent,
-                            colors[0],
-                            colors[Math.min(1, colors.length - 1)],
-                            colors[Math.min(2, colors.length - 1)],
-                            activePalette.accent
-                    },
-                    new float[]{0f, 0.25f, 0.5f, 0.75f, 1f},
-                    Shader.TileMode.CLAMP
-            );
-            Matrix matrix = new Matrix();
-            shader.setLocalMatrix(matrix);
-            title.getPaint().setShader(shader);
-
-            shimmerAnimator = ValueAnimator.ofFloat(0f, width * 2.5f);
-            shimmerAnimator.setDuration(1650L);
-            shimmerAnimator.setRepeatCount(ValueAnimator.INFINITE);
-            shimmerAnimator.setInterpolator(new LinearInterpolator());
-            shimmerAnimator.addUpdateListener(anim -> {
-                float dx = (float) anim.getAnimatedValue();
-                matrix.setTranslate(dx, 0f);
-                shader.setLocalMatrix(matrix);
-                title.invalidate();
-            });
-            shimmerAnimator.start();
-        });
-    }
-
-    private void triggerLightVibration(long ms) {
-        try {
-            Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator == null || !vibrator.hasVibrator()) return;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
-            } else {
-                //noinspection deprecation
-                vibrator.vibrate(ms);
-            }
-        } catch (Exception ignored) {
-        }
+        introPlayer = null;
     }
 
     private void openMainDashboard() {
         if (launchedNext || isFinishing()) return;
         launchedNext = true;
 
-        if (countDownTimer != null) countDownTimer.cancel();
-        fadeOutIntroAudio();
-        triggerScreenFlash(0.45f, 220L);
+        if (countDownTimer != null) {
+            countDownTimer.cancel();
+            countDownTimer = null;
+        }
+        if (musaWingFrame != null) musaWingFrame.setRunning(false);
+        if (sparkOverlay != null) sparkOverlay.setRunning(false);
+        releaseIntroAudio();
+
+        if (screenFlashOverlay != null) {
+            screenFlashOverlay.setAlpha(0.35f);
+            screenFlashOverlay.animate().alpha(0f).setDuration(180L).start();
+        }
 
         Runnable launchAction = () -> {
-            cleanupVisuals();
             try {
                 Intent intent = new Intent(SplashActivity.this, MainActivity.class);
                 startActivity(intent);
@@ -978,28 +599,21 @@ public class SplashActivity extends AppCompatActivity {
         };
 
         if (root != null) {
-            root.animate().alpha(0f).setDuration(240L).withEndAction(launchAction).start();
+            root.animate().alpha(0f).setDuration(200L).withEndAction(launchAction).start();
         } else {
             launchAction.run();
         }
-    }
-
-    private void cleanupVisuals() {
-        mainHandler.removeCallbacksAndMessages(null);
-        if (shimmerAnimator != null) shimmerAnimator.cancel();
-        if (pulseAnimator != null) pulseAnimator.cancel();
-        if (sparkView != null) sparkView.clearAll();
-        setViewsRunning(false);
     }
 
     @Override
     protected void onPause() {
         activityPaused = true;
         if (countDownTimer != null) countDownTimer.cancel();
-        if (introPlayer != null && introPlayer.isPlaying()) introPlayer.pause();
-        if (shimmerAnimator != null) shimmerAnimator.pause();
-        if (pulseAnimator != null) pulseAnimator.pause();
-        setViewsRunning(false);
+        if (introVideoView != null && introVideoView.isPlaying()) introVideoView.pause();
+        if (introPlayer != null && !introVideoPresent && introPlayer.isPlaying()) introPlayer.pause();
+        if (musaWingFrame != null) musaWingFrame.setRunning(false);
+        if (sparkOverlay != null) sparkOverlay.setRunning(false);
+        abandonTransientAudioFocus();
         super.onPause();
     }
 
@@ -1008,465 +622,451 @@ public class SplashActivity extends AppCompatActivity {
         super.onResume();
         if (activityPaused && !launchedNext && remainingMs > 0L) {
             activityPaused = false;
-            setViewsRunning(true);
-            if (shimmerAnimator != null && shimmerAnimator.isPaused()) shimmerAnimator.resume();
-            if (pulseAnimator != null && pulseAnimator.isPaused()) pulseAnimator.resume();
-            if (introPlayer != null && !timerPausedByUser) {
+            if (musaWingFrame != null) musaWingFrame.setRunning(true);
+            if (sparkOverlay != null) sparkOverlay.setRunning(true);
+            if (introVideoView != null && introVideoPresent && !timerPausedByUser) {
                 try {
+                    requestTransientAudioFocus();
+                    introVideoView.start();
+                } catch (Throwable ignored) {}
+            } else if (introPlayer != null && !timerPausedByUser) {
+                try {
+                    requestTransientAudioFocus();
                     introPlayer.start();
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) {}
             }
-            if (!timerPausedByUser) {
-                startCountdown(remainingMs);
-            }
+            if (!timerPausedByUser) startCountdown(remainingMs);
         }
     }
 
     @Override
     protected void onDestroy() {
-        if (countDownTimer != null) countDownTimer.cancel();
+        if (countDownTimer != null) {
+            countDownTimer.cancel();
+            countDownTimer = null;
+        }
+        if (musaWingFrame != null) musaWingFrame.setRunning(false);
+        if (sparkOverlay != null) sparkOverlay.setRunning(false);
         releaseIntroAudio();
-        cleanupVisuals();
         super.onDestroy();
-    }
-
-    private void setViewsRunning(boolean running) {
-        if (auroraView != null) auroraView.setRunning(running);
-        if (flashBeamView != null) flashBeamView.setRunning(running);
-        if (prismShardView != null) prismShardView.setRunning(running);
-        if (sparkView != null) sparkView.setRunning(running);
-        if (pulseWaveView != null) pulseWaveView.setRunning(running);
-        if (haloRingView != null) haloRingView.setRunning(running);
     }
 
     private static final class EntryPalette {
         final String name;
         final int accent;
-        final int bright;
-        final int softBg;
-        final int cardBg;
         final int flashColor;
         final int[] burstColors;
 
-        EntryPalette(String name, int accent, int bright, int softBg, int cardBg, int flashColor, int[] burstColors) {
+        EntryPalette(String name, int accent, int flashColor, int[] burstColors) {
             this.name = name;
             this.accent = accent;
-            this.bright = bright;
-            this.softBg = softBg;
-            this.cardBg = cardBg;
             this.flashColor = flashColor;
             this.burstColors = burstColors;
         }
     }
 
-    private static final class AuroraBackdropView extends View {
-        private final EntryPalette palette;
+    private static final class TouchSparkOverlayView extends View {
+        private final int[] colors;
+        private final Random random = new Random();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float phase = 0f;
+        private final List<Dot> dots = new ArrayList<>();
         private boolean running = true;
 
-        AuroraBackdropView(Context context, EntryPalette palette) {
+        TouchSparkOverlayView(Context context, int[] colors) {
             super(context);
-            this.palette = palette;
+            this.colors = colors;
+        }
+
+        void burst(float x, float y) {
+            for (int i = 0; i < 28; i++) {
+                double ang = random.nextDouble() * Math.PI * 2.0;
+                float spd = 3f + random.nextFloat() * 11f;
+                Dot d = new Dot();
+                d.x = x;
+                d.y = y;
+                d.vx = (float) Math.cos(ang) * spd;
+                d.vy = (float) Math.sin(ang) * spd;
+                d.r = 3.5f + random.nextFloat() * 5.5f;
+                d.color = colors[random.nextInt(colors.length)];
+                d.life = 28;
+                dots.add(d);
+            }
+            if (running) invalidate();
         }
 
         void setRunning(boolean running) {
             this.running = running;
-            if (running) postInvalidateOnAnimation();
+            if (running) invalidate();
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float w = Math.max(1f, getWidth());
-            float h = Math.max(1f, getHeight());
-            float maxDim = Math.max(w, h);
-            int[] colors = palette.burstColors;
-
-            for (int i = 0; i < 3; i++) {
-                float p = phase + i * 2.1f;
-                float cx = w * (0.5f + 0.36f * (float) Math.sin(p));
-                float cy = h * (0.5f + 0.34f * (float) Math.cos(p * 0.85f));
-                int base = colors[(int) ((phase * 0.45f + i) % colors.length)];
-                int color = Color.argb(95, Color.red(base), Color.green(base), Color.blue(base));
-                paint.setShader(new RadialGradient(
-                        cx, cy, maxDim * 0.62f,
-                        new int[]{color, Color.parseColor("#00FFFFFF")},
-                        null, Shader.TileMode.CLAMP));
-                canvas.drawRect(0, 0, w, h, paint);
+            Iterator<Dot> it = dots.iterator();
+            while (it.hasNext()) {
+                Dot d = it.next();
+                d.x += d.vx;
+                d.y += d.vy;
+                d.vx *= 0.94f;
+                d.vy *= 0.94f;
+                d.life--;
+                if (d.life <= 0) {
+                    it.remove();
+                    continue;
+                }
+                int alpha = (int) (240f * (d.life / 28f));
+                paint.setColor(Color.argb(Math.max(0, Math.min(255, alpha)),
+                        Color.red(d.color), Color.green(d.color), Color.blue(d.color)));
+                canvas.drawCircle(d.x, d.y, d.r, paint);
             }
-            paint.setShader(null);
+            if (running && !dots.isEmpty()) {
+                postInvalidateOnAnimation();
+            }
+        }
 
-            phase += 0.03f;
-            if (running) postInvalidateOnAnimation();
+        private static final class Dot {
+            float x, y, vx, vy, r;
+            int color, life;
         }
     }
 
-    private static final class FlashBeamView extends View {
-        private final EntryPalette palette;
-        private final Paint beamPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float rotation = 0f;
-        private float pulseAlpha = 1f;
-        private float cxOverride = -1f;
-        private float cyOverride = -1f;
+    private static final class WingedRainbowFrameView extends View {
+        private final String label;
+        private final int[] colors;
+        private final Drawable customFrame;
+        private final Drawable centerAvatar;
+
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint wingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint crownPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint outerRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sweepLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ribbonPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ribbonTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sparklePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private final Path wingPath = new Path();
+        private final Path crownPath = new Path();
+        private final Path glintPath = new Path();
+        private final RectF ovalRect = new RectF();
+        private final RectF outerOvalRect = new RectF();
+        private final RectF progressRect = new RectF();
+        private final RectF ribbonRect = new RectF();
+        private final Matrix sweepMatrix = new Matrix();
+        private final ValueAnimator animator;
+
+        private float phase = 0f;
+        private float progress = 1f;
         private boolean running = true;
 
-        FlashBeamView(Context context, EntryPalette palette) {
+        WingedRainbowFrameView(Context context, String label, int[] colors,
+                               Drawable customFrame, Drawable centerAvatar) {
             super(context);
-            this.palette = palette;
+            this.label = label;
+            this.colors = colors;
+            this.customFrame = customFrame;
+            this.centerAvatar = centerAvatar;
+
+            glowPaint.setStyle(Paint.Style.FILL);
+            rayPaint.setStyle(Paint.Style.FILL);
+            wingPaint.setStyle(Paint.Style.FILL);
+            crownPaint.setStyle(Paint.Style.FILL);
+
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeWidth(11f);
+
+            outerRingPaint.setStyle(Paint.Style.STROKE);
+            outerRingPaint.setStrokeWidth(5f);
+
+            progressPaint.setStyle(Paint.Style.STROKE);
+            progressPaint.setStrokeWidth(6.5f);
+            progressPaint.setStrokeCap(Paint.Cap.ROUND);
+
+            sweepLinePaint.setStyle(Paint.Style.FILL);
+
+            textStrokePaint.setTextSize(76f);
+            textStrokePaint.setTypeface(Typeface.DEFAULT_BOLD);
+            textStrokePaint.setTextAlign(Paint.Align.CENTER);
+            textStrokePaint.setStyle(Paint.Style.STROKE);
+            textStrokePaint.setStrokeWidth(10f);
+            textStrokePaint.setColor(Color.argb(210, 12, 10, 20));
+
+            textPaint.setTextSize(76f);
+            textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setShadowLayer(28f, 0f, 0f, Color.BLACK);
+
+            ribbonPaint.setStyle(Paint.Style.FILL);
+            ribbonTextPaint.setTextSize(25f);
+            ribbonTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            ribbonTextPaint.setTextAlign(Paint.Align.CENTER);
+            ribbonTextPaint.setColor(Color.WHITE);
+
+            sparklePaint.setStyle(Paint.Style.FILL);
+
+            animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(1350L);
+            animator.setRepeatCount(ValueAnimator.INFINITE);
+            animator.setInterpolator(new LinearInterpolator());
+            animator.addUpdateListener(a -> {
+                phase = (float) a.getAnimatedValue();
+                if (running) invalidate();
+            });
+            animator.start();
+        }
+
+        void setProgress(float progress) {
+            this.progress = progress;
         }
 
         void setRunning(boolean running) {
             this.running = running;
-            if (running) postInvalidateOnAnimation();
-        }
-
-        void triggerPulse(float x, float y) {
-            cxOverride = x;
-            cyOverride = y;
-            pulseAlpha = 1f;
-            postInvalidateOnAnimation();
+            if (running && !animator.isRunning()) animator.start();
+            else if (!running && animator.isRunning()) animator.cancel();
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float w = Math.max(1f, getWidth());
-            float h = Math.max(1f, getHeight());
-            float cx = cxOverride >= 0f ? cxOverride : w * 0.5f;
-            float cy = cyOverride >= 0f ? cyOverride : h * 0.46f;
-            float len = (float) Math.hypot(w, h);
-            int[] raysPalette = palette.burstColors;
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            double frameBlink = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2.0);
+            float frameAlpha = (float) (0.76 + 0.24 * frameBlink);
+            float frameScale = (float) (0.96 + 0.055 * frameBlink);
+
+            float cx = w * 0.5f;
+            float cy = h * 0.53f;
+            float radius = Math.min(w * 0.22f, h * 0.34f);
 
             canvas.save();
             canvas.translate(cx, cy);
-            canvas.rotate(rotation);
+            canvas.scale(frameScale, frameScale);
+            canvas.translate(-cx, -cy);
 
-            int rays = raysPalette.length;
-            for (int i = 0; i < rays; i++) {
-                canvas.rotate(360f / rays);
-                int c = raysPalette[i];
-                int alpha = (int) (50f * pulseAlpha);
-                beamPaint.setColor(Color.argb(Math.max(0, Math.min(255, alpha)),
-                        Color.red(c), Color.green(c), Color.blue(c)));
-                canvas.drawRect(-24f, -len, 24f, len, beamPaint);
+            // 1. پیچھے رنگ برنگی شعاعیں (Starburst Rays)
+            int glowColor = colors[(int) (phase * colors.length) % colors.length];
+            canvas.save();
+            canvas.translate(cx, cy);
+            canvas.rotate(phase * 90f);
+            for (int i = 0; i < 8; i++) {
+                canvas.rotate(45f);
+                int rc = colors[i % colors.length];
+                rayPaint.setColor(Color.argb(38, Color.red(rc), Color.green(rc), Color.blue(rc)));
+                wingPath.reset();
+                wingPath.moveTo(0f, 0f);
+                wingPath.lineTo(-18f, -radius * 2.65f);
+                wingPath.lineTo(18f, -radius * 2.65f);
+                wingPath.close();
+                canvas.drawPath(wingPath, rayPaint);
             }
             canvas.restore();
 
-            rotation = (rotation + 1.25f) % 360f;
-            pulseAlpha = Math.max(0.32f, pulseAlpha - 0.02f);
-            if (running) postInvalidateOnAnimation();
-        }
-    }
+            // 2. پیچھے رنگ برنگی چمک (Aura Glow)
+            int glowAlpha = (int) (120 + 125 * frameBlink);
+            glowPaint.setShader(new RadialGradient(
+                    cx, cy, radius * 2.55f,
+                    new int[]{
+                            Color.argb(glowAlpha, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)),
+                            Color.TRANSPARENT
+                    },
+                    null, Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, radius * 2.55f, glowPaint);
+            glowPaint.setShader(null);
 
-    private static final class PrismShardView extends View {
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path diamondPath = new Path();
-        private final List<Shard> shards = new ArrayList<>();
-        private final Random random = new Random();
-        private boolean running = true;
+            if (customFrame != null) {
+                customFrame.setAlpha((int) (255 * frameAlpha));
+                customFrame.setBounds(0, 0, (int) w, (int) h);
+                customFrame.draw(canvas);
+            } else {
+                // 3. متحرک سنہرے پر (Flapping Wings)
+                float flapOffset = (float) Math.sin(phase * Math.PI * 2.0) * 14f;
+                wingPaint.setAlpha((int) (255 * frameAlpha));
+                drawWing(canvas, cx, cy, radius, -1f, flapOffset);
+                drawWing(canvas, cx, cy, radius, 1f, flapOffset);
 
-        PrismShardView(Context context, EntryPalette palette) {
-            super(context);
-            fillPaint.setStyle(Paint.Style.FILL);
-            strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setStrokeWidth(2.2f);
-            for (int i = 0; i < 14; i++) {
-                shards.add(new Shard(random, palette.burstColors));
-            }
-        }
+                // 4. فریم کے اوپر شاہی تاج (Royal Crown)
+                drawCrown(canvas, cx, cy - radius - 14f, radius * 0.72f, frameAlpha);
 
-        void setRunning(boolean running) {
-            this.running = running;
-            if (running) postInvalidateOnAnimation();
-        }
+                // 5. بیرونی کاؤنٹر روٹیٹنگ رنگ
+                outerOvalRect.set(cx - radius - 26f, cy - radius - 26f,
+                        cx + radius + 26f, cy + radius + 26f);
+                SweepGradient outerSweep = new SweepGradient(cx, cy, colors, null);
+                sweepMatrix.reset();
+                sweepMatrix.setRotate(-phase * 360f, cx, cy);
+                outerSweep.setLocalMatrix(sweepMatrix);
+                outerRingPaint.setShader(outerSweep);
+                outerRingPaint.setAlpha((int) (185 * frameAlpha));
+                canvas.drawOval(outerOvalRect, outerRingPaint);
+                outerRingPaint.setShader(null);
 
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float w = Math.max(1f, getWidth());
-            float h = Math.max(1f, getHeight());
-
-            for (Shard s : shards) {
-                s.y -= s.speed;
-                s.angle += s.spin;
-                if (s.y < -60f) {
-                    s.y = h + 60f;
-                    s.x = random.nextFloat() * w;
+                // 6. بیضوی فریم + تصویر/گلاس + شائن لکیر
+                ovalRect.set(cx - radius, cy - radius, cx + radius, cy + radius);
+                canvas.save();
+                Path clip = new Path();
+                clip.addOval(ovalRect, Path.Direction.CW);
+                canvas.clipPath(clip);
+                if (centerAvatar != null) {
+                    centerAvatar.setAlpha((int) (255 * frameAlpha));
+                    centerAvatar.setBounds((int) ovalRect.left, (int) ovalRect.top,
+                            (int) ovalRect.right, (int) ovalRect.bottom);
+                    centerAvatar.draw(canvas);
+                } else {
+                    glowPaint.setColor(Color.argb(232, 14, 16, 26));
+                    canvas.drawOval(ovalRect, glowPaint);
                 }
 
-                canvas.save();
-                canvas.translate(s.x, s.y);
-                canvas.rotate(s.angle);
-
-                float r = s.size;
-                diamondPath.reset();
-                diamondPath.moveTo(0f, -r);
-                diamondPath.lineTo(r * 0.72f, 0f);
-                diamondPath.lineTo(0f, r);
-                diamondPath.lineTo(-r * 0.72f, 0f);
-                diamondPath.close();
-
-                fillPaint.setColor(Color.argb(38, Color.red(s.color), Color.green(s.color), Color.blue(s.color)));
-                strokePaint.setColor(Color.argb(120, Color.red(s.color), Color.green(s.color), Color.blue(s.color)));
-                canvas.drawPath(diamondPath, fillPaint);
-                canvas.drawPath(diamondPath, strokePaint);
+                float sweepX = -radius + (phase * radius * 4.4f);
+                sweepLinePaint.setShader(new LinearGradient(
+                        cx + sweepX - 60f, cy - radius, cx + sweepX + 60f, cy + radius,
+                        new int[]{Color.TRANSPARENT, Color.argb(115, 255, 255, 255), Color.TRANSPARENT},
+                        null, Shader.TileMode.CLAMP));
+                canvas.drawOval(ovalRect, sweepLinePaint);
+                sweepLinePaint.setShader(null);
                 canvas.restore();
+
+                SweepGradient sweep = new SweepGradient(cx, cy, colors, null);
+                sweepMatrix.reset();
+                sweepMatrix.setRotate(phase * 360f, cx, cy);
+                sweep.setLocalMatrix(sweepMatrix);
+                ringPaint.setShader(sweep);
+                ringPaint.setAlpha((int) (255 * frameAlpha));
+                canvas.drawOval(ovalRect, ringPaint);
+                ringPaint.setShader(null);
+
+                // 7. 6s پروگریس رنگ
+                progressRect.set(cx - radius - 14f, cy - radius - 14f,
+                        cx + radius + 14f, cy + radius + 14f);
+                progressPaint.setColor(Color.argb(220, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)));
+                canvas.drawArc(progressRect, -90f, 360f * progress, false, progressPaint);
             }
 
-            if (running) postInvalidateOnAnimation();
-        }
+            // 8. بلنک اور چمکتا ہوا "موسیٰ" ٹیکسٹ
+            double textBlink = 0.5 + 0.5 * Math.sin(phase * Math.PI * 4.0);
+            int textAlpha = (int) (140 + 115 * textBlink);
+            float textScale = (float) (0.94 + 0.10 * textBlink);
 
-        private static final class Shard {
-            float x, y, size, speed, angle, spin;
-            final int color;
+            LinearGradient textGrad = new LinearGradient(
+                    cx - radius, cy - 32f, cx + radius, cy + 32f,
+                    colors, null, Shader.TileMode.MIRROR);
+            Matrix textMat = new Matrix();
+            textMat.setTranslate(phase * radius * 1.7f, 0f);
+            textGrad.setLocalMatrix(textMat);
 
-            Shard(Random random, int[] colors) {
-                x = random.nextFloat() * 1080f;
-                y = random.nextFloat() * 1920f;
-                size = 18f + random.nextFloat() * 26f;
-                speed = 0.8f + random.nextFloat() * 1.9f;
-                angle = random.nextFloat() * 360f;
-                spin = (random.nextFloat() - 0.5f) * 2.6f;
-                color = colors[random.nextInt(colors.length)];
+            canvas.save();
+            canvas.translate(cx, cy);
+            canvas.scale(textScale, textScale);
+            float textY = -(textPaint.descent() + textPaint.ascent()) * 0.5f;
+            textStrokePaint.setAlpha(Math.max(120, Math.min(255, textAlpha)));
+            canvas.drawText(label, 0f, textY, textStrokePaint);
+            textPaint.setShader(textGrad);
+            textPaint.setAlpha(Math.max(110, Math.min(255, textAlpha)));
+            canvas.drawText(label, 0f, textY, textPaint);
+            canvas.restore();
+            textPaint.setShader(null);
+
+            // 9. نیچے شاہی ربن بیج
+            float ribbonW = Math.min(w * 0.56f, 340f);
+            float ribbonH = 54f;
+            float ribbonTop = cy + radius + 24f;
+            ribbonRect.set(cx - ribbonW * 0.5f, ribbonTop, cx + ribbonW * 0.5f, ribbonTop + ribbonH);
+            ribbonPaint.setShader(new LinearGradient(
+                    ribbonRect.left, ribbonTop, ribbonRect.right, ribbonTop + ribbonH,
+                    new int[]{0xFFB8860B, glowColor, 0xFFD4AF37},
+                    null, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(ribbonRect, 27f, 27f, ribbonPaint);
+            ribbonPaint.setShader(null);
+            float rTextY = ribbonTop + ribbonH * 0.5f - (ribbonTextPaint.descent() + ribbonTextPaint.ascent()) * 0.5f;
+            canvas.drawText("ROYAL MUSA", cx, rTextY, ribbonTextPaint);
+
+            // 10. ہیروں جیسی کراس چمک (Diamond Glints) + اسپارکس
+            for (int i = 0; i < 10; i++) {
+                double ang = (phase * Math.PI * 2.0) + (i * Math.PI / 5.0);
+                float sx = cx + (float) Math.cos(ang) * (radius * 1.48f);
+                float sy = cy + (float) Math.sin(ang) * (radius * 1.10f);
+                int sc = colors[i % colors.length];
+                sparklePaint.setColor(Color.argb(235, Color.red(sc), Color.green(sc), Color.blue(sc)));
+                if (i % 2 == 0) {
+                    float gSize = 6f + 7f * (float) Math.abs(Math.sin(phase * Math.PI * 3.0 + i));
+                    drawDiamondGlint(canvas, sx, sy, gSize, sparklePaint);
+                } else {
+                    float sr = 3f + 4.2f * (float) Math.abs(Math.sin(phase * Math.PI * 3.0 + i));
+                    canvas.drawCircle(sx, sy, sr, sparklePaint);
+                }
             }
-        }
-    }
 
-    private static final class PulseWaveView extends View {
-        private final EntryPalette palette;
-        private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float waveProgress = 0f;
-        private boolean running = true;
-
-        PulseWaveView(Context context, EntryPalette palette) {
-            super(context);
-            this.palette = palette;
-            wavePaint.setStyle(Paint.Style.STROKE);
-            wavePaint.setStrokeWidth(4f);
+            canvas.restore();
         }
 
-        void setRunning(boolean running) {
-            this.running = running;
-            if (running) postInvalidateOnAnimation();
+        private void drawCrown(Canvas canvas, float cx, float baseY, float width, float alpha) {
+            float halfW = width * 0.5f;
+            float h = width * 0.42f;
+            crownPaint.setShader(new LinearGradient(
+                    cx - halfW, baseY - h, cx + halfW, baseY,
+                    new int[]{0xFFFFF3C4, 0xFFFFD54F, 0xFFFF9100, 0xFFE040FB},
+                    null, Shader.TileMode.CLAMP));
+            crownPaint.setAlpha((int) (255 * alpha));
+
+            crownPath.reset();
+            crownPath.moveTo(cx - halfW, baseY);
+            crownPath.lineTo(cx - halfW * 0.85f, baseY - h * 0.72f);
+            crownPath.lineTo(cx - halfW * 0.35f, baseY - h * 0.25f);
+            crownPath.lineTo(cx, baseY - h);
+            crownPath.lineTo(cx + halfW * 0.35f, baseY - h * 0.25f);
+            crownPath.lineTo(cx + halfW * 0.85f, baseY - h * 0.72f);
+            crownPath.lineTo(cx + halfW, baseY);
+            crownPath.close();
+            canvas.drawPath(crownPath, crownPaint);
+            crownPaint.setShader(null);
+
+            sparklePaint.setColor(Color.argb(245, 255, 23, 68));
+            canvas.drawCircle(cx, baseY - h * 0.35f, 7.5f, sparklePaint);
         }
 
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float cx = getWidth() / 2f;
-            float cy = getHeight() / 2f;
-            float maxR = Math.min(cx, cy) - 6f;
-            float minR = maxR * 0.54f;
-            int[] colors = palette.burstColors;
+        private void drawDiamondGlint(Canvas canvas, float x, float y, float size, Paint paint) {
+            glintPath.reset();
+            glintPath.moveTo(x, y - size * 1.6f);
+            glintPath.quadTo(x + size * 0.22f, y - size * 0.22f, x + size * 1.6f, y);
+            glintPath.quadTo(x + size * 0.22f, y + size * 0.22f, x, y + size * 1.6f);
+            glintPath.quadTo(x - size * 0.22f, y + size * 0.22f, x - size * 1.6f, y);
+            glintPath.quadTo(x - size * 0.22f, y - size * 0.22f, x, y - size * 1.6f);
+            glintPath.close();
+            canvas.drawPath(glintPath, paint);
+        }
+
+        private void drawWing(Canvas canvas, float cx, float cy, float radius, float dir, float flapOffset) {
+            LinearGradient wingGrad = new LinearGradient(
+                    cx, cy - radius, cx + dir * radius * 2.2f, cy + radius * 0.5f,
+                    new int[]{0xFFFFF3C4, 0xFFD4AF37, 0xFFFF9100, 0xFFE040FB},
+                    null, Shader.TileMode.CLAMP);
+            wingPaint.setShader(wingGrad);
 
             for (int i = 0; i < 4; i++) {
-                float p = (waveProgress + i * 0.25f) % 1f;
-                float r = minR + (maxR - minR) * p;
-                int alpha = (int) ((1f - p) * 170f);
-                wavePaint.setColor(colors[i % colors.length]);
-                wavePaint.setAlpha(Math.max(0, Math.min(255, alpha)));
-                canvas.drawCircle(cx, cy, r, wavePaint);
+                float offsetY = -radius * 0.45f + i * (radius * 0.34f);
+                float length = radius * (1.92f - i * 0.24f);
+                float lift = flapOffset * (1f - i * 0.18f);
+                wingPath.reset();
+                wingPath.moveTo(cx + dir * (radius * 0.78f), cy + offsetY);
+                wingPath.quadTo(
+                        cx + dir * (radius * 0.78f + length * 0.55f),
+                        cy + offsetY - 38f - i * 6f + lift,
+                        cx + dir * (radius * 0.78f + length),
+                        cy + offsetY + 12f + i * 8f + lift * 0.6f);
+                wingPath.quadTo(
+                        cx + dir * (radius * 0.78f + length * 0.5f),
+                        cy + offsetY + 28f,
+                        cx + dir * (radius * 0.78f),
+                        cy + offsetY + 24f);
+                wingPath.close();
+                canvas.drawPath(wingPath, wingPaint);
             }
-
-            waveProgress = (waveProgress + 0.018f) % 1f;
-            if (running) postInvalidateOnAnimation();
-        }
-    }
-
-    private static final class HaloRingView extends View {
-        private final EntryPalette palette;
-        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float outerAngle = 0f;
-        private float innerAngle = 360f;
-        private boolean running = true;
-
-        HaloRingView(Context context, EntryPalette palette) {
-            super(context);
-            this.palette = palette;
-            ringPaint.setStyle(Paint.Style.STROKE);
-        }
-
-        void setRunning(boolean running) {
-            this.running = running;
-            if (running) postInvalidateOnAnimation();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float cx = getWidth() / 2f;
-            float cy = getHeight() / 2f;
-            float outerR = Math.min(cx, cy) - 10f;
-            float innerR = outerR - 14f;
-            int[] colors = palette.burstColors;
-
-            ringPaint.setStrokeWidth(5f);
-            ringPaint.setColor(Color.argb(105, Color.red(palette.bright), Color.green(palette.bright), Color.blue(palette.bright)));
-            canvas.drawCircle(cx, cy, outerR, ringPaint);
-
-            ringPaint.setColor(palette.accent);
-            canvas.drawArc(cx - outerR, cy - outerR, cx + outerR, cy + outerR,
-                    outerAngle, 125f, false, ringPaint);
-
-            ringPaint.setStrokeWidth(3.5f);
-            int innerColor = colors[Math.min(2, colors.length - 1)];
-            ringPaint.setColor(Color.argb(210, Color.red(innerColor), Color.green(innerColor), Color.blue(innerColor)));
-            canvas.drawArc(cx - innerR, cy - innerR, cx + innerR, cy + innerR,
-                    innerAngle, 95f, false, ringPaint);
-
-            outerAngle = (outerAngle + 5.8f) % 360f;
-            innerAngle = (innerAngle - 7.4f + 360f) % 360f;
-
-            if (running) postInvalidateOnAnimation();
-        }
-    }
-
-    private static final class SparkBackgroundView extends View {
-
-        private final EntryPalette palette;
-        private final Random random = new Random();
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ripplePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final List<Spark> sparks = new ArrayList<>();
-        private final List<Ripple> ripples = new ArrayList<>();
-        private boolean running = true;
-
-        SparkBackgroundView(Context context, EntryPalette palette) {
-            super(context);
-            this.palette = palette;
-            ripplePaint.setStyle(Paint.Style.STROKE);
-            for (int i = 0; i < 42; i++) {
-                sparks.add(new Spark(random, palette.burstColors, true));
-            }
-        }
-
-        void clearAll() {
-            sparks.clear();
-            ripples.clear();
-            invalidate();
-        }
-
-        void setRunning(boolean running) {
-            this.running = running;
-            if (running) postInvalidateOnAnimation();
-        }
-
-        void spawnWideRainbowBurst(float x, float y, int count) {
-            int[] colors = palette.burstColors;
-            for (int r = 0; r < 5; r++) {
-                int color = colors[(r + random.nextInt(colors.length)) % colors.length];
-                ripples.add(new Ripple(x, y, 8f + r * 14f, color));
-            }
-            int allowed = Math.max(0, MAX_SPARKS - sparks.size());
-            int spawnCount = Math.min(count, allowed);
-            for (int i = 0; i < spawnCount; i++) {
-                Spark s = new Spark(random, colors, false);
-                double angle = random.nextDouble() * Math.PI * 2.0;
-                float speed = 5.5f + random.nextFloat() * 19.5f;
-                s.x = x;
-                s.y = y;
-                s.vx = (float) Math.cos(angle) * speed;
-                s.vy = (float) Math.sin(angle) * speed;
-                s.drag = 0.962f + random.nextFloat() * 0.022f;
-                s.radius = 3.2f + random.nextFloat() * 8.5f;
-                s.color = colors[random.nextInt(colors.length)];
-                s.maxLife = 36 + random.nextInt(44);
-                s.life = s.maxLife;
-                sparks.add(s);
-            }
-            postInvalidateOnAnimation();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int w = Math.max(1, getWidth());
-            int h = Math.max(1, getHeight());
-
-            Iterator<Ripple> rIt = ripples.iterator();
-            while (rIt.hasNext()) {
-                Ripple r = rIt.next();
-                r.radius += 16.5f;
-                r.alpha -= 8;
-                if (r.alpha <= 0) {
-                    rIt.remove();
-                    continue;
-                }
-                ripplePaint.setColor(r.color);
-                ripplePaint.setAlpha(Math.max(0, Math.min(255, r.alpha)));
-                ripplePaint.setStrokeWidth(4f);
-                canvas.drawCircle(r.x, r.y, r.radius, ripplePaint);
-            }
-
-            Iterator<Spark> sIt = sparks.iterator();
-            while (sIt.hasNext()) {
-                Spark s = sIt.next();
-                s.x += s.vx;
-                s.y += s.vy;
-                if (!s.ambient) {
-                    s.vx *= s.drag;
-                    s.vy *= s.drag;
-                }
-                s.life--;
-
-                if (s.ambient) {
-                    if (s.x < 0f) s.x = w;
-                    if (s.x > w) s.x = 0f;
-                    if (s.y < 0f) s.y = h;
-                    if (s.y > h) s.y = 0f;
-                    if (s.life <= 0) s.resetAmbient(random, palette.burstColors, w, h);
-                } else if (s.life <= 0) {
-                    sIt.remove();
-                    continue;
-                }
-
-                int alpha = (int) (255f * (Math.max(0, s.life) / (float) Math.max(1, s.maxLife)));
-                paint.setColor(s.color);
-                paint.setAlpha(Math.max(0, Math.min(255, alpha)));
-                canvas.drawCircle(s.x, s.y, s.radius, paint);
-            }
-
-            if (running) postInvalidateOnAnimation();
-        }
-    }
-
-    private static final class Spark {
-        float x, y, vx, vy, radius;
-        float drag = 0.97f;
-        int color, life, maxLife;
-        boolean ambient;
-
-        Spark(Random random, int[] palette, boolean ambient) {
-            this.ambient = ambient;
-            resetAmbient(random, palette, 1080, 1920);
-        }
-
-        void resetAmbient(Random random, int[] palette, int w, int h) {
-            x = random.nextFloat() * Math.max(1, w);
-            y = random.nextFloat() * Math.max(1, h);
-            vx = (random.nextFloat() - 0.5f) * 2.2f;
-            vy = -0.7f - random.nextFloat() * 1.6f;
-            radius = 2.6f + random.nextFloat() * 5.0f;
-            color = palette[random.nextInt(palette.length)];
-            maxLife = 85 + random.nextInt(115);
-            life = maxLife;
-        }
-    }
-
-    private static final class Ripple {
-        final float x, y;
-        float radius;
-        int alpha = 240;
-        final int color;
-
-        Ripple(float x, float y, float radius, int color) {
-            this.x = x;
-            this.y = y;
-            this.radius = radius;
-            this.color = color;
+            wingPaint.setShader(null);
         }
     }
 }
