@@ -31,6 +31,7 @@ import android.os.Bundle;
 import android.os.CountDownTimer;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -38,7 +39,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import android.view.animation.DecelerateInterpolator;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -72,23 +73,32 @@ public class SplashActivity extends AppCompatActivity {
     private static final String STATE_REMAINING_MS = "state_remaining_ms";
     private static final String STATE_PAUSED_BY_USER = "state_paused_by_user";
 
-    // VIP 8 Crimson-Gold + Prism palette
+    // Screenshot VIP 8 colors: Gold -> Fire Orange/Red -> Purple Crown Gem -> Bright Gold
     private static final int[] GTH_GRADIENT_COLORS = new int[]{
-            0xFFFFD54F,
-            0xFFFF5252,
-            0xFF9C27B0,
-            0xFFFFAB00,
-            0xFFFFD54F
+            0xFFFFE047,
+            0xFFFF6D00,
+            0xFFD50000,
+            0xFF8E24AA,
+            0xFFFFE047
     };
 
     private static final EntryPalette[] PALETTES = {
-            new EntryPalette("VIP 8 Gold Prism", Color.parseColor("#FFD54F"), Color.parseColor("#FCE4EC"),
-                    new int[]{0xFFFFD54F, 0xFFFF5252, 0xFF9C27B0, 0xFFFFAB00, 0xFFFFE082, 0xFFFF8A80}),
-            new EntryPalette("VIP 8 Royal Flame", Color.parseColor("#FFAB00"), Color.parseColor("#F3E5F5"),
-                    new int[]{0xFFFFC107, 0xFFFF3D00, 0xFF7B1FA2, 0xFFFFE57F, 0xFFFF6E40, 0xFFEA80FC})
+            new EntryPalette("VIP 5", "vip5_frame", Color.parseColor("#FFD54F"), Color.parseColor("#FFF8E1"),
+                    new int[]{0xFFFFE047, 0xFFFF6D00, 0xFFD50000, 0xFF8E24AA, 0xFFFFF176, 0xFFFF3D00},
+                    1.00f, 1.00f),
+            new EntryPalette("VIP 6", "vip6_frame", Color.parseColor("#FFD54F"), Color.parseColor("#FFF8E1"),
+                    new int[]{0xFFFFE047, 0xFFFF6D00, 0xFFD50000, 0xFF8E24AA, 0xFFFFF176, 0xFFFF3D00},
+                    1.06f, 1.04f),
+            new EntryPalette("VIP 7", "vip7_frame", Color.parseColor("#FFD54F"), Color.parseColor("#FFF8E1"),
+                    new int[]{0xFFFFE047, 0xFFFF6D00, 0xFFD50000, 0xFF8E24AA, 0xFFFFF176, 0xFFFF3D00},
+                    1.12f, 1.08f),
+            new EntryPalette("VIP 8", "vip8_frame", Color.parseColor("#FFD54F"), Color.parseColor("#FFF8E1"),
+                    new int[]{0xFFFFE047, 0xFFFF6D00, 0xFFD50000, 0xFF8E24AA, 0xFFFFF176, 0xFFFF3D00},
+                    1.18f, 1.12f)
     };
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Handler fadeHandler = new Handler(Looper.getMainLooper());
 
     private FrameLayout root;
     private FullScreenVideoView introVideoView;
@@ -163,7 +173,7 @@ public class SplashActivity extends AppCompatActivity {
         bottomScrim = new View(this);
         GradientDrawable scrimGrad = new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{Color.argb(175, 20, 4, 11), Color.TRANSPARENT});
+                new int[]{Color.argb(175, 28, 4, 8), Color.TRANSPARENT});
         bottomScrim.setBackground(scrimGrad);
         FrameLayout.LayoutParams scrimLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(170), Gravity.BOTTOM);
@@ -234,7 +244,10 @@ public class SplashActivity extends AppCompatActivity {
         timerLp.setMargins(dp(14), dp(36), dp(14), 0);
         root.addView(timerBadge, timerLp);
 
-        Drawable customFrame = loadOptionalDrawable("vip8_frame");
+        Drawable customFrame = loadOptionalDrawable(activePalette.drawableName);
+        if (customFrame == null) {
+            customFrame = loadOptionalDrawable("vip8_frame");
+        }
         if (customFrame == null) {
             customFrame = loadOptionalDrawable("vip5_frame");
         }
@@ -244,7 +257,8 @@ public class SplashActivity extends AppCompatActivity {
         Drawable centerAvatar = loadOptionalDrawable("musa_frame_avatar");
 
         musaWingFrame = new WingedRainbowFrameView(
-                this, "VIP 8", activePalette.burstColors, customFrame, centerAvatar);
+                this, activePalette.name, activePalette.burstColors,
+                customFrame, centerAvatar, activePalette.wingScale, activePalette.crownScale);
         musaWingFrame.setOnClickListener(v -> showDiagnosticsDialog());
 
         FrameLayout.LayoutParams frameLp = new FrameLayout.LayoutParams(dp(236), dp(178));
@@ -588,6 +602,7 @@ public class SplashActivity extends AppCompatActivity {
             return new JSONObject()
                     .put("launchCount", launchCount)
                     .put("theme", activePalette.name)
+                    .put("frameDrawable", activePalette.drawableName)
                     .put("mode", engineModeLabel)
                     .put("langHint", langHintLabel)
                     .put("online", networkOnline)
@@ -673,6 +688,7 @@ public class SplashActivity extends AppCompatActivity {
     }
 
     private void releaseIntroMedia() {
+        fadeHandler.removeCallbacksAndMessages(null);
         mainHandler.removeCallbacksAndMessages(null);
         abandonTransientAudioFocus();
         videoMediaPlayer = null;
@@ -686,6 +702,37 @@ public class SplashActivity extends AppCompatActivity {
         releaseAudioPlayerOnly();
     }
 
+    private void fadeOutIntroMediaSmoothly(long durationMs) {
+        fadeHandler.removeCallbacksAndMessages(null);
+        final long start = SystemClock.uptimeMillis();
+        Runnable step = new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                float elapsed = SystemClock.uptimeMillis() - start;
+                float t = Math.min(1f, elapsed / Math.max(1f, (float) durationMs));
+                float vol = introAudioMuted ? 0f : (1f - t);
+
+                if (videoMediaPlayer != null) {
+                    try {
+                        videoMediaPlayer.setVolume(vol, vol);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (audioPlayer != null) {
+                    try {
+                        audioPlayer.setVolume(vol, vol);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (t < 1f) {
+                    fadeHandler.postDelayed(this, 35L);
+                }
+            }
+        };
+        fadeHandler.post(step);
+    }
+
     private void openMainDashboard() {
         if (launchedNext || isFinishing()) return;
         launchedNext = true;
@@ -694,53 +741,53 @@ public class SplashActivity extends AppCompatActivity {
             countDownTimer.cancel();
             countDownTimer = null;
         }
-        if (musaWingFrame != null) musaWingFrame.setRunning(false);
-        if (sparkOverlay != null) sparkOverlay.setRunning(false);
         abandonTransientAudioFocus();
+        fadeOutIntroMediaSmoothly(350L);
 
-        if (videoMediaPlayer != null) {
-            try {
-                videoMediaPlayer.setVolume(0f, 0f);
-            } catch (Throwable ignored) {
-            }
-        }
-        if (audioPlayer != null) {
-            try {
-                audioPlayer.setVolume(0f, 0f);
-            } catch (Throwable ignored) {
-            }
-        }
-
-        Runnable startNext = () -> {
+        Runnable launchSoftly = () -> {
+            if (isFinishing() || isDestroyed()) return;
             try {
                 Intent intent = new Intent(SplashActivity.this, MainActivity.class);
-                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 startActivity(intent);
-                overridePendingTransition(0, 0);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    overrideActivityTransition(
+                            OVERRIDE_TRANSITION_OPEN,
+                            android.R.anim.fade_in,
+                            android.R.anim.fade_out);
+                } else {
+                    //noinspection deprecation
+                    overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+                }
             } catch (Throwable ignored) {
             }
+
+            if (musaWingFrame != null) musaWingFrame.setRunning(false);
+            if (sparkOverlay != null) sparkOverlay.setRunning(false);
+
             mainHandler.postDelayed(() -> {
                 releaseIntroMedia();
                 if (!isFinishing()) {
                     finish();
-                    overridePendingTransition(0, 0);
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        //noinspection deprecation
+                        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+                    }
                 }
-            }, 380L);
+            }, 520L);
         };
 
         if (fadeToBlackOverlay != null) {
             fadeToBlackOverlay.bringToFront();
             fadeToBlackOverlay.setAlpha(0f);
             fadeToBlackOverlay.animate()
-                    .alpha(1f)
-                    .setDuration(420L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .withEndAction(startNext)
+                    .alpha(0.88f)
+                    .setDuration(680L)
+                    .setInterpolator(new AccelerateDecelerateInterpolator())
+                    .withEndAction(launchSoftly)
                     .start();
         } else {
-            startNext.run();
+            launchSoftly.run();
         }
     }
 
@@ -787,6 +834,9 @@ public class SplashActivity extends AppCompatActivity {
         if (countDownTimer != null) {
             countDownTimer.cancel();
             countDownTimer = null;
+        }
+        if (fadeToBlackOverlay != null) {
+            fadeToBlackOverlay.animate().cancel();
         }
         if (musaWingFrame != null) musaWingFrame.release();
         if (sparkOverlay != null) sparkOverlay.setRunning(false);
@@ -844,15 +894,22 @@ public class SplashActivity extends AppCompatActivity {
 
     private static final class EntryPalette {
         final String name;
+        final String drawableName;
         final int accent;
         final int flashColor;
         final int[] burstColors;
+        final float wingScale;
+        final float crownScale;
 
-        EntryPalette(String name, int accent, int flashColor, int[] burstColors) {
+        EntryPalette(String name, String drawableName, int accent, int flashColor,
+                     int[] burstColors, float wingScale, float crownScale) {
             this.name = name;
+            this.drawableName = drawableName;
             this.accent = accent;
             this.flashColor = flashColor;
             this.burstColors = burstColors;
+            this.wingScale = wingScale;
+            this.crownScale = crownScale;
         }
     }
 
@@ -926,6 +983,8 @@ public class SplashActivity extends AppCompatActivity {
         private final int[] colors;
         private final Drawable customFrame;
         private final Drawable centerAvatar;
+        private final float wingScale;
+        private final float crownScale;
 
         private final Paint goldFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint goldStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -955,19 +1014,22 @@ public class SplashActivity extends AppCompatActivity {
         private boolean running = true;
 
         WingedRainbowFrameView(Context context, String label, int[] colors,
-                               Drawable customFrame, Drawable centerAvatar) {
+                               Drawable customFrame, Drawable centerAvatar,
+                               float wingScale, float crownScale) {
             super(context);
             this.label = label;
             this.colors = colors;
             this.customFrame = customFrame;
             this.centerAvatar = centerAvatar;
+            this.wingScale = wingScale;
+            this.crownScale = crownScale;
 
             float density = context.getResources().getDisplayMetrics().density;
 
             goldFillPaint.setStyle(Paint.Style.FILL);
             goldStrokePaint.setStyle(Paint.Style.STROKE);
             goldStrokePaint.setStrokeWidth(2.8f * density);
-            goldStrokePaint.setColor(0xFFFFD54F);
+            goldStrokePaint.setColor(0xFFFFE047);
 
             arcPaint.setStyle(Paint.Style.STROKE);
             arcPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -990,7 +1052,7 @@ public class SplashActivity extends AppCompatActivity {
             textStrokePaint.setTextAlign(Paint.Align.CENTER);
             textStrokePaint.setStyle(Paint.Style.STROKE);
             textStrokePaint.setStrokeWidth(4.8f * density);
-            textStrokePaint.setColor(Color.argb(252, 34, 4, 10));
+            textStrokePaint.setColor(Color.argb(252, 42, 4, 8));
 
             textPaint.setTextSize(21f * density);
             textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
@@ -1000,7 +1062,7 @@ public class SplashActivity extends AppCompatActivity {
             sparklePaint.setStyle(Paint.Style.FILL);
 
             animator = ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(420L);
+            animator.setDuration(230L);
             animator.setRepeatCount(ValueAnimator.INFINITE);
             animator.setInterpolator(new LinearInterpolator());
             animator.addUpdateListener(a -> {
@@ -1036,14 +1098,14 @@ public class SplashActivity extends AppCompatActivity {
             float cx = w * 0.5f;
             float cy = h * 0.54f;
 
-            // Blink + smooth glide/drift inside the frame
-            double rawWave = Math.sin(phase * Math.PI * 4.0);
-            double sharpBlink = rawWave > 0.0 ? 1.0 : 0.14;
-            float frameAlpha = (float) (0.16 + 0.84 * sharpBlink);
-            float frameScale = (float) (0.93 + 0.11 * sharpBlink);
+            // Fast strobe blink + glide/drift inside the frame
+            double rawWave = Math.sin(phase * Math.PI * 6.0);
+            double sharpBlink = rawWave > 0.0 ? 1.0 : 0.12;
+            float frameAlpha = (float) (0.14 + 0.86 * sharpBlink);
+            float frameScale = (float) (0.91 + 0.15 * sharpBlink);
 
-            float glideX = (float) Math.sin(phase * Math.PI * 2.0) * (w * 0.06f);
-            float glideY = (float) Math.cos(phase * Math.PI * 2.0) * (h * 0.045f);
+            float glideX = (float) Math.sin(phase * Math.PI * 4.0) * (w * 0.085f);
+            float glideY = (float) Math.cos(phase * Math.PI * 4.0) * (h * 0.06f);
 
             float radius = Math.min(w * 0.29f, h * 0.31f);
             medallionRect.set(cx - radius, cy - radius, cx + radius, cy + radius);
@@ -1053,24 +1115,23 @@ public class SplashActivity extends AppCompatActivity {
                     cx + radius * 1.85f, cy + radius * 1.15f,
                     GTH_GRADIENT_COLORS, null, Shader.TileMode.REPEAT);
             Matrix frameMatrix = new Matrix();
-            frameMatrix.setTranslate(phase * w * 1.9f, 0f);
+            frameMatrix.setTranslate(phase * w * 2.5f, 0f);
             gthGrad.setLocalMatrix(frameMatrix);
 
-            float ringR = radius * (1.05f + 0.52f * phase);
-            int ringAlpha = (int) ((1f - phase) * 210f);
-            pulseRingPaint.setColor(Color.argb(Math.max(0, ringAlpha), 0xFF, 0xD5, 0x4F));
+            float ringR = radius * (1.05f + 0.56f * phase);
+            int ringAlpha = (int) ((1f - phase) * 220f);
+            pulseRingPaint.setColor(Color.argb(Math.max(0, ringAlpha), 0xFF, 0xE0, 0x47));
             canvas.drawCircle(cx + glideX * 0.5f, cy + glideY * 0.5f, ringR, pulseRingPaint);
 
-            // VIP 8 flame/crimson/gold aura behind frame
             glowPaint.setShader(new RadialGradient(
                     cx + glideX, cy + glideY, Math.max(w, h) * 0.65f,
                     new int[]{
-                            Color.argb((int) (225 * frameAlpha), 0xFF, 0xD5, 0x4F),
-                            Color.argb((int) (185 * frameAlpha), 0xFF, 0x45, 0x20),
-                            Color.argb((int) (110 * frameAlpha), 0x8E, 0x24, 0xAA),
+                            Color.argb((int) (235 * frameAlpha), 0xFF, 0xF1, 0x76),
+                            Color.argb((int) (200 * frameAlpha), 0xFF, 0x6D, 0x00),
+                            Color.argb((int) (135 * frameAlpha), 0xD5, 0x00, 0x00),
                             Color.TRANSPARENT
                     },
-                    new float[]{0.0f, 0.45f, 0.75f, 1.0f},
+                    new float[]{0.0f, 0.42f, 0.75f, 1.0f},
                     Shader.TileMode.CLAMP));
             canvas.drawCircle(cx + glideX, cy + glideY, Math.max(w, h) * 0.60f, glowPaint);
             glowPaint.setShader(null);
@@ -1084,11 +1145,11 @@ public class SplashActivity extends AppCompatActivity {
             drawSideWings(canvas, cx, cy, radius, frameAlpha, gthGrad, false);
             drawTopCrown(canvas, cx, medallionRect.top, radius, frameAlpha, gthGrad);
 
-            // Deep VIP 8 crimson-burgundy medallion interior
             innerMaroonPaint.setShader(new RadialGradient(
                     cx, cy, radius * 1.18f,
-                    new int[]{0xFF5A0A14, 0xFF2B040A, 0xFF140205},
-                    null, Shader.TileMode.CLAMP));
+                    new int[]{0xFFFFF8E1, 0xFF7F0000, 0xFF280307},
+                    new float[]{0.0f, 0.65f, 1.0f},
+                    Shader.TileMode.CLAMP));
             innerMaroonPaint.setAlpha((int) (250 * frameAlpha));
             canvas.drawOval(medallionRect, innerMaroonPaint);
             innerMaroonPaint.setShader(null);
@@ -1099,8 +1160,8 @@ public class SplashActivity extends AppCompatActivity {
                     medallionRect.top - arcPad,
                     medallionRect.right + arcPad,
                     medallionRect.bottom + arcPad);
-            arcPaint.setColor(Color.argb((int) (235 * frameAlpha), 0xFF, 0xD5, 0x4F));
-            canvas.drawArc(arcRect, -90f + phase * 360f, 360f * progress, false, arcPaint);
+            arcPaint.setColor(Color.argb((int) (235 * frameAlpha), 0xFF, 0xE0, 0x47));
+            canvas.drawArc(arcRect, -90f + phase * 720f, 360f * progress, false, arcPaint);
 
             goldStrokePaint.setShader(gthGrad);
             goldStrokePaint.setAlpha((int) (255 * frameAlpha));
@@ -1125,7 +1186,6 @@ public class SplashActivity extends AppCompatActivity {
                 centerAvatar.draw(canvas);
             }
 
-            // VIP 8 banner ribbon
             float bannerW = radius * 2.38f;
             float bannerH = Math.max(30f, radius * 0.74f);
             float bannerTop = medallionRect.bottom - bannerH * 0.55f;
@@ -1139,7 +1199,7 @@ public class SplashActivity extends AppCompatActivity {
             bannerPath.lineTo(cx - bannerW * 0.42f, bannerTop + bannerH);
             bannerPath.close();
 
-            innerMaroonPaint.setColor(Color.argb((int) (250 * frameAlpha), 0x4A, 0x06, 0x0F));
+            innerMaroonPaint.setColor(Color.argb((int) (250 * frameAlpha), 0x6A, 0x06, 0x0B));
             canvas.drawPath(bannerPath, innerMaroonPaint);
 
             goldStrokePaint.setShader(gthGrad);
@@ -1147,12 +1207,12 @@ public class SplashActivity extends AppCompatActivity {
             canvas.drawPath(bannerPath, goldStrokePaint);
             goldStrokePaint.setShader(null);
 
-            int textAlpha = (int) (28 + 227 * sharpBlink);
+            int textAlpha = (int) (24 + 231 * sharpBlink);
             LinearGradient nameGrad = new LinearGradient(
                     cx - bannerW * 0.45f, cy, cx + bannerW * 0.45f, cy,
                     GTH_GRADIENT_COLORS, null, Shader.TileMode.REPEAT);
             textMatrix.reset();
-            textMatrix.setTranslate(phase * bannerW * 1.6f, 0f);
+            textMatrix.setTranslate(phase * bannerW * 2.2f, 0f);
             nameGrad.setLocalMatrix(textMatrix);
 
             float labelY = cy - (textPaint.descent() + textPaint.ascent()) * 0.5f;
@@ -1164,12 +1224,12 @@ public class SplashActivity extends AppCompatActivity {
             canvas.drawText(label, cx, labelY, textPaint);
             textPaint.setShader(null);
 
-            float sweepX = -w * 0.5f + phase * (w * 2.0f);
+            float sweepX = -w * 0.5f + phase * (w * 2.2f);
             shimmerPaint.setShader(new LinearGradient(
-                    sweepX - 52f, 0f, sweepX + 52f, h,
+                    sweepX - 54f, 0f, sweepX + 54f, h,
                     new int[]{
                             Color.TRANSPARENT,
-                            Color.argb((int) (195 * frameAlpha), 0xFF, 0xF5, 0xCC),
+                            Color.argb((int) (205 * frameAlpha), 0xFF, 0xF8, 0xDC),
                             Color.TRANSPARENT
                     },
                     null, Shader.TileMode.CLAMP));
@@ -1179,16 +1239,16 @@ public class SplashActivity extends AppCompatActivity {
             drawCornerStrobeBeacons(canvas, w, h, sharpBlink);
 
             for (int i = 0; i < 16; i++) {
-                double angle = (i / 16.0) * Math.PI * 2.0 + phase * Math.PI * 4.0;
+                double angle = (i / 16.0) * Math.PI * 2.0 + phase * Math.PI * 6.0;
                 float sx = cx + (float) Math.cos(angle) * (radius * 1.38f);
                 float sy = cy + (float) Math.sin(angle) * (radius * 1.28f);
                 int sc = colors[i % colors.length];
-                double nodeWave = Math.sin(phase * Math.PI * 10.0 + i * 1.7);
+                double nodeWave = Math.sin(phase * Math.PI * 14.0 + i * 1.7);
                 float nodeAlpha = nodeWave > 0.0 ? 1.0f : 0.14f;
-                float gSize = 2.6f + 4.2f * nodeAlpha;
+                float gSize = 2.6f + 4.4f * nodeAlpha;
                 sparklePaint.setColor(Color.argb((int) (255 * nodeAlpha),
                         Color.red(sc), Color.green(sc), Color.blue(sc)));
-                drawRotatingStarFlare(canvas, sx, sy, gSize, phase * 720f + i * 35f, sparklePaint);
+                drawRotatingStarFlare(canvas, sx, sy, gSize, phase * 1080f + i * 35f, sparklePaint);
             }
 
             canvas.restore();
@@ -1198,7 +1258,7 @@ public class SplashActivity extends AppCompatActivity {
             float pad = 12f;
             float arm = 22f;
             int cornerAlpha = (int) (24 + 231 * sharpBlink);
-            float spinDeg = phase * 720f;
+            float spinDeg = phase * 1080f;
 
             float[][] bracketCenters = {
                     {pad, pad},
@@ -1209,7 +1269,7 @@ public class SplashActivity extends AppCompatActivity {
             float[] baseAngles = {0f, 90f, 270f, 180f};
 
             for (int i = 0; i < 4; i++) {
-                int c = GTH_GRADIENT_COLORS[(i + (int) (phase * 12)) % (GTH_GRADIENT_COLORS.length - 1)];
+                int c = GTH_GRADIENT_COLORS[(i + (int) (phase * 16)) % (GTH_GRADIENT_COLORS.length - 1)];
                 cornerPaint.setColor(Color.argb(cornerAlpha, Color.red(c), Color.green(c), Color.blue(c)));
 
                 canvas.save();
@@ -1233,10 +1293,10 @@ public class SplashActivity extends AppCompatActivity {
             float dir = left ? -1f : 1f;
             for (int i = 0; i < 3; i++) {
                 float yOff = -radius * 0.45f + i * radius * 0.42f;
-                float len = radius * (1.22f - i * 0.18f);
+                float len = radius * (1.22f - i * 0.18f) * wingScale;
                 wingPath.reset();
                 wingPath.moveTo(cx + dir * radius * 0.72f, cy + yOff);
-                wingPath.lineTo(cx + dir * (radius * 0.72f + len), cy + yOff - radius * 0.26f);
+                wingPath.lineTo(cx + dir * (radius * 0.72f + len), cy + yOff - radius * 0.26f * wingScale);
                 wingPath.lineTo(cx + dir * (radius * 0.72f + len * 0.78f), cy + yOff + radius * 0.08f);
                 wingPath.lineTo(cx + dir * radius * 0.72f, cy + yOff + radius * 0.22f);
                 wingPath.close();
@@ -1246,7 +1306,7 @@ public class SplashActivity extends AppCompatActivity {
                 canvas.drawPath(wingPath, goldFillPaint);
                 goldFillPaint.setShader(null);
 
-                goldStrokePaint.setColor(Color.argb((int) (245 * alpha), 0xFF, 0xD5, 0x4F));
+                goldStrokePaint.setColor(Color.argb((int) (245 * alpha), 0xFF, 0xE0, 0x47));
                 goldStrokePaint.setStrokeWidth(1.8f);
                 canvas.drawPath(wingPath, goldStrokePaint);
             }
@@ -1254,8 +1314,8 @@ public class SplashActivity extends AppCompatActivity {
 
         private void drawTopCrown(Canvas canvas, float cx, float topY, float radius,
                                   float alpha, Shader frameShader) {
-            float cw = radius * 1.24f;
-            float ch = radius * 0.60f;
+            float cw = radius * 1.24f * crownScale;
+            float ch = radius * 0.60f * crownScale;
             crownPath.reset();
             crownPath.moveTo(cx - cw * 0.5f, topY + ch * 0.45f);
             crownPath.lineTo(cx - cw * 0.35f, topY - ch * 0.35f);
@@ -1271,13 +1331,12 @@ public class SplashActivity extends AppCompatActivity {
             canvas.drawPath(crownPath, goldFillPaint);
             goldFillPaint.setShader(null);
 
-            goldStrokePaint.setColor(Color.argb((int) (250 * alpha), 0xFF, 0xD5, 0x4F));
+            goldStrokePaint.setColor(Color.argb((int) (250 * alpha), 0xFF, 0xE0, 0x47));
             goldStrokePaint.setStrokeWidth(2.4f);
             canvas.drawPath(crownPath, goldStrokePaint);
 
-            // Purple gem in the crown center (VIP 8 look)
-            jewelPaint.setColor(Color.argb((int) (250 * alpha), 0x9C, 0x27, 0xB0));
-            canvas.drawCircle(cx, topY - ch * 0.08f, Math.max(5f, radius * 0.15f), jewelPaint);
+            jewelPaint.setColor(Color.argb((int) (250 * alpha), 0x8E, 0x24, 0xAA));
+            canvas.drawCircle(cx, topY - ch * 0.08f, Math.max(5f, radius * 0.15f * crownScale), jewelPaint);
         }
 
         private void drawRotatingStarFlare(Canvas canvas, float x, float y, float size,
