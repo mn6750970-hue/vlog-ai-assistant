@@ -69,6 +69,7 @@ public class AdminConfigClient {
         public final String activeProfile;
         public final String trainingUrl;
         public final String trainingPrompt;
+        public final String modelName;
         public final List<TrainingSample> trainingSamples;
 
         public Config(
@@ -79,11 +80,24 @@ public class AdminConfigClient {
                 String trainingPrompt,
                 List<TrainingSample> trainingSamples
         ) {
+            this(proxyUrl, ttsEnabled, activeProfile, trainingUrl, trainingPrompt, DEFAULT_MODEL, trainingSamples);
+        }
+
+        public Config(
+                String proxyUrl,
+                boolean ttsEnabled,
+                String activeProfile,
+                String trainingUrl,
+                String trainingPrompt,
+                String modelName,
+                List<TrainingSample> trainingSamples
+        ) {
             this.proxyUrl = proxyUrl == null ? "" : proxyUrl;
             this.ttsEnabled = ttsEnabled;
             this.activeProfile = (activeProfile == null || activeProfile.isEmpty()) ? "default" : activeProfile;
             this.trainingUrl = trainingUrl == null ? "" : trainingUrl;
             this.trainingPrompt = trainingPrompt == null ? "" : trainingPrompt;
+            this.modelName = sanitizeModelName(modelName);
             this.trainingSamples = trainingSamples == null
                     ? Collections.emptyList()
                     : Collections.unmodifiableList(trainingSamples);
@@ -97,6 +111,7 @@ public class AdminConfigClient {
                 obj.put("activeProfile", activeProfile);
                 obj.put("trainingUrl", trainingUrl);
                 obj.put("trainingPrompt", trainingPrompt);
+                obj.put("modelName", modelName);
                 JSONArray arr = new JSONArray();
                 for (TrainingSample s : trainingSamples) {
                     arr.put(s.toJson());
@@ -125,6 +140,15 @@ public class AdminConfigClient {
 
     private static SharedPreferences getPrefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static String sanitizeModelName(String model) {
+        if (model == null) return DEFAULT_MODEL;
+        String clean = model.trim().replaceFirst("^models/", "");
+        if (clean.isEmpty() || "gemini-2.0-flash".equalsIgnoreCase(clean)) {
+            return DEFAULT_MODEL;
+        }
+        return clean;
     }
 
     public static void setPrimaryApiKey(Context context, String key) {
@@ -177,14 +201,18 @@ public class AdminConfigClient {
 
     public static void setModelName(Context context, String model) {
         if (context == null) return;
-        String cleanModel = (model == null || model.trim().isEmpty()) ? DEFAULT_MODEL : model.trim();
+        String cleanModel = sanitizeModelName(model);
         getPrefs(context).edit().putString(KEY_MODEL_NAME, cleanModel).apply();
     }
 
     public static String getModelName(Context context) {
         if (context == null) return DEFAULT_MODEL;
-        String saved = getPrefs(context).getString(KEY_MODEL_NAME, DEFAULT_MODEL).trim();
-        return saved.isEmpty() ? DEFAULT_MODEL : saved;
+        String saved = getPrefs(context).getString(KEY_MODEL_NAME, DEFAULT_MODEL);
+        String clean = sanitizeModelName(saved);
+        if (!clean.equals(saved)) {
+            getPrefs(context).edit().putString(KEY_MODEL_NAME, clean).apply();
+        }
+        return clean;
     }
 
     public static void setProxyUrl(Context context, String url) {
@@ -309,7 +337,9 @@ public class AdminConfigClient {
         for (TrainingSample s : getTrainingSamples()) {
             arr.put(s.toJson());
         }
+        String cleanModel = sanitizeModelName(config.modelName);
         prefs.edit()
+                .putString(KEY_MODEL_NAME, cleanModel)
                 .putString(KEY_CONFIG_JSON, config.toJsonString())
                 .putString(KEY_SAMPLES_JSON, arr.toString())
                 .apply();
@@ -324,6 +354,7 @@ public class AdminConfigClient {
 
         try {
             Config cfg = parseConfigJson(rawConfig);
+            setModelName(context, cfg.modelName);
             if (rawSamples != null && !rawSamples.isEmpty()) {
                 List<TrainingSample> saved = parseSamples(new JSONArray(rawSamples), cfg.activeProfile);
                 synchronized (sessionSamples) {
@@ -359,6 +390,7 @@ public class AdminConfigClient {
         String activeProfile = json.optString("activeProfile", "default");
         String trainingUrl = json.optString("trainingUrl", "");
         String trainingPrompt = json.optString("trainingPrompt", "");
+        String modelName = sanitizeModelName(json.optString("modelName", DEFAULT_MODEL));
 
         List<TrainingSample> samples = parseSamples(json.optJSONArray("trainingSamples"), activeProfile);
         if (!samples.isEmpty()) {
@@ -367,7 +399,7 @@ public class AdminConfigClient {
                 sessionSamples.addAll(samples);
             }
         }
-        return new Config(proxyUrl, ttsEnabled, activeProfile, trainingUrl, trainingPrompt, samples);
+        return new Config(proxyUrl, ttsEnabled, activeProfile, trainingUrl, trainingPrompt, modelName, samples);
     }
 
     private List<TrainingSample> parseSamples(JSONArray array, String defaultProfile) {
