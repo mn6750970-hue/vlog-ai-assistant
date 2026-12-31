@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
@@ -32,6 +34,8 @@ public final class TopBarSettingsHelper {
     public static final String KEY_TTS_ENABLED = "tts_enabled";
     public static final String KEY_MODE = "active_mode";
 
+    public static final String WELCOME_PILL_TEXT = "Welcome to my app";
+
     public interface TopBarListener {
         void onMenuClicked();
         void onNewChatClicked();
@@ -59,14 +63,14 @@ public final class TopBarSettingsHelper {
         row.addView(menuBtn);
 
         SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String savedMode = prefs.getString(KEY_MODE, "Auto");
 
         View brandBadge = MusaOrbitBadgeHelper.buildBrandOrbitBadge(
                 activity,
-                titleText + " · " + savedMode + " ▾",
-                "Voice & AI Room"
+                WELCOME_PILL_TEXT,
+                ""
         );
         brandBadge.setTag("musa_brand_badge");
+        applyWelcomeStyleToBadge(activity, brandBadge, WELCOME_PILL_TEXT);
 
         LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -80,10 +84,7 @@ public final class TopBarSettingsHelper {
                     : ("Voice Pro".equals(current) ? "Studio" : "Auto");
             prefs.edit().putString(KEY_MODE, nextMode).apply();
 
-            TextView titleTv = findBrandTitleView(brandBadge);
-            if (titleTv != null) {
-                titleTv.setText(titleText + " · " + nextMode + " ▾");
-            }
+            applyWelcomeStyleToBadge(activity, brandBadge, WELCOME_PILL_TEXT);
             if (listener != null) listener.onModeChanged(nextMode);
             Toast.makeText(activity, "Mode: " + nextMode, Toast.LENGTH_SHORT).show();
         });
@@ -127,6 +128,49 @@ public final class TopBarSettingsHelper {
         }
 
         return row;
+    }
+
+    private static void applyWelcomeStyleToBadge(Activity activity, View badge, String welcomeText) {
+        if (badge == null) return;
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(activity, 24));
+        bg.setColor(Color.parseColor("#24070B"));
+        bg.setStroke(dp(activity, 2), Color.parseColor("#E8C468"));
+        badge.setBackground(bg);
+
+        TextView titleTv = findBrandTitleView(badge);
+        if (titleTv != null) {
+            titleTv.setText(welcomeText);
+            titleTv.setGravity(Gravity.CENTER);
+            titleTv.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC));
+            titleTv.setLetterSpacing(0.06f);
+            titleTv.setShadowLayer(6f, 0f, 2f, Color.parseColor("#000000"));
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+
+            titleTv.post(() -> {
+                float width = titleTv.getPaint().measureText(welcomeText);
+                if (width <= 0f) width = Math.max(1f, titleTv.getWidth());
+                Shader shader = new LinearGradient(
+                        0f, 0f, width, 0f,
+                        new int[]{
+                                Color.parseColor("#B57BFF"),
+                                Color.parseColor("#9CF6BE"),
+                                Color.parseColor("#FF77A8")
+                        },
+                        null,
+                        Shader.TileMode.CLAMP
+                );
+                titleTv.getPaint().setShader(shader);
+                titleTv.invalidate();
+            });
+        }
+
+        View subView = badge.findViewWithTag("musa_brand_subtitle");
+        if (subView != null) {
+            subView.setVisibility(View.GONE);
+        }
     }
 
     private static TextView findBrandTitleView(View root) {
