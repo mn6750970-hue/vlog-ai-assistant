@@ -283,19 +283,19 @@ public class SplashActivity extends AppCompatActivity {
             };
             novaInsideText.setText("Nova AI");
             novaInsideText.setTextColor(Color.WHITE);
-            novaInsideText.setTextSize(13f);
+            novaInsideText.setTextSize(12f);
             novaInsideText.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC));
             novaInsideText.setGravity(Gravity.CENTER);
             novaInsideText.setShadowLayer(6f, 0f, 0f, Color.BLACK);
             FrameLayout.LayoutParams insideLp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             insideLp.gravity = Gravity.CENTER;
-            insideLp.setMargins(0, dp(3), 0, 0);
+            insideLp.setMargins(0, dp(2), 0, 0);
             frameBox.addView(novaInsideText, insideLp);
 
-            FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(dp(196), dp(164));
+            FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(dp(146), dp(136));
             boxLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            boxLp.setMargins(0, 0, 0, dp(8));
+            boxLp.setMargins(0, 0, 0, dp(40));
             root.addView(frameBox, boxLp);
         }
 
