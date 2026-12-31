@@ -33,6 +33,7 @@ import android.os.CountDownTimer;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -208,7 +209,7 @@ public class SplashActivity extends AppCompatActivity {
                     sparkOverlay.burst(event.getX(), event.getY());
                 }
                 if (frameNameSparks != null) {
-                    frameNameSparks.burstInsideFrame(12);
+                    frameNameSparks.burstInsideFrame(14);
                 }
             }
             return false;
@@ -445,6 +446,15 @@ public class SplashActivity extends AppCompatActivity {
                         mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
                     } catch (Throwable ignored) {
                     }
+                    try {
+                        DisplayMetrics metrics = new DisplayMetrics();
+                        getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+                        ViewGroup.LayoutParams params = introVideoView.getLayoutParams();
+                        params.width = metrics.widthPixels;
+                        params.height = metrics.heightPixels;
+                        introVideoView.setLayoutParams(params);
+                    } catch (Throwable ignored) {
+                    }
                     applyCurrentVolumeToPlayers();
                     requestTransientAudioFocus();
                     if (!timerPausedByUser && !activityPaused) {
@@ -513,9 +523,10 @@ public class SplashActivity extends AppCompatActivity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
         w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
-        w.setStatusBarColor(NOVA_BG_COLOR);
-        w.setNavigationBarColor(NOVA_BG_COLOR);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             w.setDecorFitsSystemWindows(false);
         } else {
@@ -523,7 +534,10 @@ public class SplashActivity extends AppCompatActivity {
             w.getDecorView().setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         }
     }
 
@@ -542,7 +556,7 @@ public class SplashActivity extends AppCompatActivity {
                         sparkOverlay.burst(fx, fy);
                     }
                     if (frameNameSparks != null) {
-                        frameNameSparks.burstInsideFrame(10);
+                        frameNameSparks.burstInsideFrame(12);
                     }
                 }
                 if (bottomScrim != null && millisUntilFinished < 1200L) {
@@ -860,14 +874,14 @@ public class SplashActivity extends AppCompatActivity {
             rayPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.ADD));
 
             ticker = ValueAnimator.ofFloat(0f, 1f);
-            ticker.setDuration(1100L);
+            ticker.setDuration(520L);
             ticker.setRepeatCount(ValueAnimator.INFINITE);
             ticker.setInterpolator(new LinearInterpolator());
             ticker.addUpdateListener(a -> {
                 if (!running) return;
                 phase = (float) a.getAnimatedValue();
                 if (getWidth() > 0 && getHeight() > 0) {
-                    spawnAmbientSparks(2);
+                    spawnAmbientSparks(4);
                     invalidate();
                 }
             });
@@ -882,7 +896,7 @@ public class SplashActivity extends AppCompatActivity {
 
         private void rebuildInteriorClip(float w, float h) {
             clipMask.reset();
-            clipMask.addCircle(w * 0.5f, h * 0.46f, Math.min(w, h) * 0.27f, Path.Direction.CW);
+            clipMask.addCircle(w * 0.5f, h * 0.46f, Math.min(w, h) * 0.34f, Path.Direction.CW);
         }
 
         private void spawnAmbientSparks(int count) {
@@ -890,7 +904,7 @@ public class SplashActivity extends AppCompatActivity {
             float h = getHeight();
             float cx = w * 0.5f;
             float cy = h * 0.46f;
-            float maxR = Math.min(w, h) * 0.24f;
+            float maxR = Math.min(w, h) * 0.28f;
 
             for (int i = 0; i < count; i++) {
                 Spark s = new Spark();
@@ -899,20 +913,20 @@ public class SplashActivity extends AppCompatActivity {
                 s.x = cx + (float) Math.cos(ang) * r;
                 s.y = cy + (float) Math.sin(ang) * r;
                 double dir = random.nextDouble() * Math.PI * 2.0;
-                float spd = 0.4f + random.nextFloat() * 1.3f;
+                float spd = 0.8f + random.nextFloat() * 1.9f;
                 s.vx = (float) Math.cos(dir) * spd;
                 s.vy = (float) Math.sin(dir) * spd;
-                s.size = 1.4f + random.nextFloat() * 2.3f;
+                s.size = 1.6f + random.nextFloat() * 2.5f;
                 s.rot = random.nextFloat() * 360f;
-                s.vRot = (random.nextFloat() - 0.5f) * 10f;
+                s.vRot = (random.nextFloat() - 0.5f) * 14f;
                 s.color = colors[random.nextInt(colors.length)];
                 s.star = random.nextBoolean();
                 s.maxLife = 16 + random.nextInt(12);
                 s.life = s.maxLife;
                 sparks.add(s);
             }
-            if (sparks.size() > 100) {
-                sparks.subList(0, sparks.size() - 100).clear();
+            if (sparks.size() > 150) {
+                sparks.subList(0, sparks.size() - 150).clear();
             }
         }
 
@@ -942,13 +956,13 @@ public class SplashActivity extends AppCompatActivity {
 
             float cx = w * 0.5f;
             float cy = h * 0.46f;
-            float maxR = Math.min(w, h) * 0.27f;
-            int rayCount = 10;
+            float maxR = Math.min(w, h) * 0.36f;
+            int rayCount = 16;
             for (int i = 0; i < rayCount; i++) {
-                float deg = i * (360f / rayCount) + phase * 18f;
+                float deg = i * (360f / rayCount) + phase * 72f;
                 double rad = Math.toRadians(deg);
-                double spread = Math.toRadians(6.5);
-                float pulse = 0.55f + 0.45f * (float) Math.sin(phase * Math.PI * 2.0 + i);
+                double spread = Math.toRadians(5.2);
+                float pulse = 0.65f + 0.35f * (float) Math.sin(phase * Math.PI * 4.0 + i * 1.3);
                 int col = colors[i % colors.length];
                 flarePath.reset();
                 flarePath.moveTo(cx, cy);
@@ -959,8 +973,13 @@ public class SplashActivity extends AppCompatActivity {
                 flarePath.close();
                 rayPaint.setShader(new RadialGradient(
                         cx, cy, Math.max(1f, maxR * pulse),
-                        new int[]{Color.argb(95, Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT},
-                        null, Shader.TileMode.CLAMP));
+                        new int[]{
+                                Color.argb(235, Color.red(col), Color.green(col), Color.blue(col)),
+                                Color.argb(120, 255, 213, 107),
+                                Color.TRANSPARENT
+                        },
+                        new float[]{0f, 0.45f, 1f},
+                        Shader.TileMode.CLAMP));
                 canvas.drawPath(flarePath, rayPaint);
                 rayPaint.setShader(null);
             }
