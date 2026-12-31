@@ -38,7 +38,8 @@ public final class MusaOrbitBadgeHelper {
     }
 
     public static View buildBrandOrbitBadge(Context context, String title, String subtitle) {
-        final int pillHeight = dp(context, 34);
+        final int pillHeight = dp(context, 34f);
+        final int strokeWidthPx = Math.max(1, dp(context, 1.5f));
 
         FrameLayout wrapper = new FrameLayout(context) {
             @Override
@@ -60,12 +61,12 @@ public final class MusaOrbitBadgeHelper {
         LinearLayout container = new LinearLayout(context);
         container.setOrientation(LinearLayout.HORIZONTAL);
         container.setGravity(Gravity.CENTER_VERTICAL);
-        container.setPadding(dp(context, 10), 0, dp(context, 12), 0);
+        container.setPadding(dp(context, 10f), 0, dp(context, 12f), 0);
 
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(pillHeight / 2f);
         bg.setColor(MAROON_BG);
-        bg.setStroke(dp(context, 1.5f), GOLD_STROKE);
+        bg.setStroke(strokeWidthPx, GOLD_STROKE);
         container.setBackground(bg);
 
         TextView orbitStar = new TextView(context);
@@ -75,19 +76,19 @@ public final class MusaOrbitBadgeHelper {
         orbitStar.setGravity(Gravity.CENTER);
         orbitStar.setShadowLayer(6f, 0f, 0f, PINK_RAY);
         LinearLayout.LayoutParams starLp = new LinearLayout.LayoutParams(
-                dp(context, 18), pillHeight);
-        starLp.setMargins(0, 0, dp(context, 4), 0);
+                dp(context, 18f), pillHeight);
+        starLp.setMargins(0, 0, dp(context, 4f), 0);
         orbitStar.setLayoutParams(starLp);
         container.addView(orbitStar);
 
         TextView titleView = new TextView(context);
         titleView.setTag("musa_brand_title");
         titleView.setText(WELCOME_TEXT);
+        titleView.setTextColor(Color.WHITE);
         titleView.setGravity(Gravity.CENTER);
         titleView.setTextSize(12.5f);
         titleView.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC));
         titleView.setLetterSpacing(0.03f);
-        titleView.setShadowLayer(5f, 0f, 1f, Color.parseColor("#4A0E19"));
         titleView.setSingleLine(true);
         titleView.setMaxLines(1);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
@@ -103,7 +104,7 @@ public final class MusaOrbitBadgeHelper {
                 ViewGroup.LayoutParams.MATCH_PARENT, pillHeight, Gravity.TOP));
         wrapper.addView(innerRays);
 
-        titleView.post(() -> attachTextShimmer(wrapper, titleView, orbitStar, bg));
+        titleView.post(() -> attachTextShimmer(wrapper, titleView, orbitStar, bg, strokeWidthPx));
 
         return wrapper;
     }
@@ -111,11 +112,11 @@ public final class MusaOrbitBadgeHelper {
     private static void attachTextShimmer(View owner,
                                           TextView titleView,
                                           TextView leftStar,
-                                          GradientDrawable pillBg) {
+                                          GradientDrawable pillBg,
+                                          int strokeWidthPx) {
         final Shader[] shaderRef = new Shader[1];
         final float[] lastWidth = new float[]{-1f};
         final Matrix matrix = new Matrix();
-        final int strokeWidthPx = Math.round(dp(owner.getContext(), 1.5f));
 
         ValueAnimator shimmer = ValueAnimator.ofFloat(-0.35f, 0.85f);
         shimmer.setDuration(2600L);
