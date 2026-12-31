@@ -4,10 +4,10 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ComposeShader;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -38,152 +38,125 @@ public final class MusaOrbitBadgeHelper {
     }
 
     public static View buildBrandOrbitBadge(Context context, String title, String subtitle) {
-        FrameLayout wrapper = new FrameLayout(context);
-        wrapper.setClipChildren(false);
-        wrapper.setClipToPadding(false);
-        wrapper.setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4));
+        final int pillHeight = dp(context, 34);
 
-        // پس منظر کی شعاعیں اور ریڈیل گلو
+        FrameLayout wrapper = new FrameLayout(context) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int fixedHeightSpec = MeasureSpec.makeMeasureSpec(pillHeight, MeasureSpec.EXACTLY);
+                super.onMeasure(widthMeasureSpec, fixedHeightSpec);
+            }
+        };
+        wrapper.setClipChildren(true);
+        wrapper.setClipToPadding(true);
+        wrapper.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, pillHeight));
+
         RaysBackdropView raysView = new RaysBackdropView(context);
         raysView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+                ViewGroup.LayoutParams.MATCH_PARENT, pillHeight, Gravity.TOP));
         wrapper.addView(raysView);
 
-        // مہرون + گولڈن پِل کنٹینر
         LinearLayout container = new LinearLayout(context);
         container.setOrientation(LinearLayout.HORIZONTAL);
         container.setGravity(Gravity.CENTER_VERTICAL);
-        container.setPadding(dp(context, 12), dp(context, 7), dp(context, 14), dp(context, 7));
+        container.setPadding(dp(context, 10), 0, dp(context, 12), 0);
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(context, 24));
+        bg.setCornerRadius(pillHeight / 2f);
         bg.setColor(MAROON_BG);
-        bg.setStroke(dp(context, 2), GOLD_STROKE);
+        bg.setStroke(dp(context, 1.5f), GOLD_STROKE);
         container.setBackground(bg);
 
-        // بائیں طرف چمکتا ستارہ
         TextView orbitStar = new TextView(context);
         orbitStar.setText("✦");
         orbitStar.setTextColor(GOLD_BRIGHT);
-        orbitStar.setTextSize(16f);
+        orbitStar.setTextSize(12f);
         orbitStar.setGravity(Gravity.CENTER);
-        orbitStar.setShadowLayer(12f, 0f, 0f, PINK_RAY);
+        orbitStar.setShadowLayer(6f, 0f, 0f, PINK_RAY);
         LinearLayout.LayoutParams starLp = new LinearLayout.LayoutParams(
-                dp(context, 24), dp(context, 24));
-        starLp.setMargins(0, 0, dp(context, 8), 0);
+                dp(context, 18), pillHeight);
+        starLp.setMargins(0, 0, dp(context, 4), 0);
         orbitStar.setLayoutParams(starLp);
         container.addView(orbitStar);
-
-        // ٹیکسٹ + شمر + اسپارکلز لیئر
-        FrameLayout textStage = new FrameLayout(context);
-        textStage.setClipChildren(false);
-        textStage.setClipToPadding(false);
-        textStage.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView titleView = new TextView(context);
         titleView.setTag("musa_brand_title");
         titleView.setText(WELCOME_TEXT);
         titleView.setGravity(Gravity.CENTER);
-        titleView.setTextSize(15.5f);
+        titleView.setTextSize(12.5f);
         titleView.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC));
-        titleView.setLetterSpacing(0.06f);
-        titleView.setShadowLayer(8f, 0f, 2f, Color.parseColor("#4A0E19"));
+        titleView.setLetterSpacing(0.03f);
+        titleView.setShadowLayer(5f, 0f, 1f, Color.parseColor("#4A0E19"));
         titleView.setSingleLine(true);
+        titleView.setMaxLines(1);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        textStage.addView(titleView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-
-        SparkleOverlayView sparkles = new SparkleOverlayView(context);
-        sparkles.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
-        textStage.addView(sparkles);
-
-        container.addView(textStage);
-
-        // دائیں طرف ہلکا سا آرائشی ایمبلم
-        TextView rightSpark = new TextView(context);
-        rightSpark.setText("✧");
-        rightSpark.setTextColor(MINT_RAY);
-        rightSpark.setTextSize(13f);
-        rightSpark.setGravity(Gravity.CENTER);
-        rightSpark.setShadowLayer(8f, 0f, 0f, PURPLE_RAY);
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
-                dp(context, 18), dp(context, 24));
-        rightLp.setMargins(dp(context, 6), 0, 0, 0);
-        rightSpark.setLayoutParams(rightLp);
-        container.addView(rightSpark);
+        titleView.setLayoutParams(new LinearLayout.LayoutParams(
+                0, pillHeight, 1f));
+        container.addView(titleView);
 
         wrapper.addView(container, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
+                ViewGroup.LayoutParams.MATCH_PARENT, pillHeight, Gravity.TOP));
 
-        // گریڈینٹ + شمر سویپ اینیمیشن
-        titleView.post(() -> startShimmerGradient(titleView, orbitStar, rightSpark, bg, container));
+        InnerRaysOverlayView innerRays = new InnerRaysOverlayView(context, pillHeight / 2f);
+        innerRays.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, pillHeight, Gravity.TOP));
+        wrapper.addView(innerRays);
+
+        titleView.post(() -> attachTextShimmer(wrapper, titleView, orbitStar, bg));
 
         return wrapper;
     }
 
-    private static void startShimmerGradient(TextView titleView,
-                                             TextView leftStar,
-                                             TextView rightStar,
-                                             GradientDrawable pillBg,
-                                             View container) {
-        ValueAnimator shimmer = ValueAnimator.ofFloat(-0.6f, 1.6f);
+    private static void attachTextShimmer(View owner,
+                                          TextView titleView,
+                                          TextView leftStar,
+                                          GradientDrawable pillBg) {
+        final Shader[] shaderRef = new Shader[1];
+        final float[] lastWidth = new float[]{-1f};
+        final Matrix matrix = new Matrix();
+        final int strokeWidthPx = Math.round(dp(owner.getContext(), 1.5f));
+
+        ValueAnimator shimmer = ValueAnimator.ofFloat(-0.35f, 0.85f);
         shimmer.setDuration(2600L);
         shimmer.setRepeatCount(ValueAnimator.INFINITE);
+        shimmer.setRepeatMode(ValueAnimator.REVERSE);
         shimmer.setInterpolator(new AccelerateDecelerateInterpolator());
 
         shimmer.addUpdateListener(anim -> {
             float progress = (float) anim.getAnimatedValue();
-            float w = titleView.getPaint().measureText(WELCOME_TEXT);
-            if (w <= 0f) w = Math.max(1f, titleView.getWidth());
+            float w = titleView.getWidth();
+            if (w <= 0f) {
+                w = titleView.getPaint().measureText(WELCOME_TEXT);
+            }
+            if (w <= 0f) return;
 
-            Shader baseGrad = new LinearGradient(
-                    0f, 0f, w, 0f,
-                    new int[]{PURPLE_RAY, MINT_RAY, PINK_RAY},
-                    null,
-                    Shader.TileMode.CLAMP
-            );
+            if (shaderRef[0] == null || Math.abs(w - lastWidth[0]) > 2f) {
+                lastWidth[0] = w;
+                float gradSpan = w * 1.6f;
+                shaderRef[0] = new LinearGradient(
+                        0f, 0f, gradSpan, 0f,
+                        new int[]{PURPLE_RAY, MINT_RAY, PINK_RAY, GOLD_BRIGHT, PURPLE_RAY},
+                        new float[]{0f, 0.28f, 0.56f, 0.78f, 1f},
+                        Shader.TileMode.CLAMP
+                );
+                titleView.getPaint().setShader(shaderRef[0]);
+            }
 
-            float sweepCenter = w * progress;
-            float sweepRadius = Math.max(28f, w * 0.22f);
-            Shader sweepGrad = new LinearGradient(
-                    sweepCenter - sweepRadius, 0f,
-                    sweepCenter + sweepRadius, 0f,
-                    new int[]{
-                            Color.TRANSPARENT,
-                            Color.argb(190, 255, 248, 214),
-                            Color.TRANSPARENT
-                    },
-                    null,
-                    Shader.TileMode.CLAMP
-            );
-
-            titleView.getPaint().setShader(
-                    new ComposeShader(baseGrad, sweepGrad, PorterDuff.Mode.SRC_OVER)
-            );
+            matrix.reset();
+            matrix.setTranslate(w * progress, 0f);
+            shaderRef[0].setLocalMatrix(matrix);
             titleView.invalidate();
 
-            float pulse = 0.72f + 0.28f * (float) Math.sin(progress * Math.PI);
+            float pulse = 0.84f + 0.16f * (float) Math.sin(progress * Math.PI);
             leftStar.setScaleX(pulse);
             leftStar.setScaleY(pulse);
-            leftStar.setRotation(progress * 45f);
-            rightStar.setAlpha(0.55f + 0.45f * (float) Math.cos(progress * Math.PI));
 
-            int strokeAlpha = (int) (175 + 80 * Math.sin(progress * Math.PI));
-            pillBg.setStroke(dp(container.getContext(), 2),
-                    Color.argb(strokeAlpha, 232, 196, 104));
+            int strokeAlpha = (int) (190 + 65 * Math.sin(progress * Math.PI));
+            pillBg.setStroke(strokeWidthPx, Color.argb(strokeAlpha, 232, 196, 104));
         });
 
-        container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        owner.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
                 if (!shimmer.isRunning()) shimmer.start();
@@ -195,21 +168,24 @@ public final class MusaOrbitBadgeHelper {
             }
         });
 
-        shimmer.start();
+        if (owner.isAttachedToWindow() && !shimmer.isRunning()) {
+            shimmer.start();
+        }
     }
 
     private static final class RaysBackdropView extends View {
-        private final Paint rayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF pillBounds = new RectF();
+        private final Matrix glowMatrix = new Matrix();
         private final ValueAnimator animator;
+        private RadialGradient cachedGlow;
+        private float cachedW = -1f;
+        private float cachedH = -1f;
         private float phase = 0f;
 
         RaysBackdropView(Context context) {
             super(context);
-            rayPaint.setStyle(Paint.Style.STROKE);
-            rayPaint.setStrokeCap(Paint.Cap.ROUND);
-
+            setClickable(false);
             animator = ValueAnimator.ofFloat(0f, 1f);
             animator.setDuration(3600L);
             animator.setRepeatCount(ValueAnimator.INFINITE);
@@ -223,7 +199,6 @@ public final class MusaOrbitBadgeHelper {
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
             if (!animator.isRunning()) animator.start();
         }
 
@@ -242,66 +217,55 @@ public final class MusaOrbitBadgeHelper {
 
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            float radius = Math.max(w, h) * 0.65f;
+            float baseRadius = h * 0.85f;
 
-            RadialGradient glow = new RadialGradient(
-                    cx, cy, radius,
-                    new int[]{
-                            Color.argb(125, 255, 196, 92),
-                            Color.argb(80, 199, 146, 255),
-                            Color.argb(0, 255, 133, 179)
-                    },
-                    new float[]{0f, 0.55f, 1f},
-                    Shader.TileMode.CLAMP
-            );
-            glowPaint.setShader(glow);
+            if (cachedGlow == null || Math.abs(w - cachedW) > 1f || Math.abs(h - cachedH) > 1f) {
+                cachedW = w;
+                cachedH = h;
+                cachedGlow = new RadialGradient(
+                        cx, cy, baseRadius,
+                        new int[]{
+                                Color.argb(100, 255, 196, 92),
+                                Color.argb(50, 199, 146, 255),
+                                Color.argb(0, 255, 133, 179)
+                        },
+                        new float[]{0f, 0.55f, 1f},
+                        Shader.TileMode.CLAMP
+                );
+            }
+
+            float scale = 0.88f + 0.16f * (float) Math.sin(phase * Math.PI * 2.0);
+            glowMatrix.reset();
+            glowMatrix.setScale(scale, scale, cx, cy);
+            cachedGlow.setLocalMatrix(glowMatrix);
+
+            glowPaint.setShader(cachedGlow);
             pillBounds.set(0f, 0f, w, h);
             canvas.drawRoundRect(pillBounds, h * 0.5f, h * 0.5f, glowPaint);
-
-            int rayCount = 16;
-            int[] rayColors = new int[]{
-                    Color.argb(140, 255, 213, 107),
-                    Color.argb(130, 199, 146, 255),
-                    Color.argb(130, 167, 243, 200),
-                    Color.argb(140, 255, 133, 179)
-            };
-
-            for (int i = 0; i < rayCount; i++) {
-                double angle = (Math.PI * 2.0 * i / rayCount) + (phase * Math.PI * 2.0);
-                float pulse = 0.65f + 0.35f * (float) Math.sin(phase * Math.PI * 2.0 + i);
-                float innerR = Math.min(w, h) * 0.18f;
-                float outerR = radius * (0.76f + 0.24f * pulse);
-
-                float x1 = cx + (float) Math.cos(angle) * innerR;
-                float y1 = cy + (float) Math.sin(angle) * innerR;
-                float x2 = cx + (float) Math.cos(angle) * outerR;
-                float y2 = cy + (float) Math.sin(angle) * outerR;
-
-                rayPaint.setStrokeWidth(dp(getContext(), 1.4f + pulse * 1.8f));
-                rayPaint.setColor(rayColors[i % rayColors.length]);
-                canvas.drawLine(x1, y1, x2, y2, rayPaint);
-            }
         }
     }
 
-    private static final class SparkleOverlayView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final class InnerRaysOverlayView extends View {
+        private final Paint rayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path clipPath = new Path();
+        private final RectF clipRect = new RectF();
+        private final float radius;
         private final ValueAnimator animator;
-        private float t = 0f;
+        private float phase = 0f;
 
-        private static final float[][] POINTS = new float[][]{
-                {0.12f, 0.28f}, {0.28f, 0.78f}, {0.46f, 0.22f},
-                {0.64f, 0.76f}, {0.80f, 0.26f}, {0.92f, 0.68f}
-        };
-
-        SparkleOverlayView(Context context) {
+        InnerRaysOverlayView(Context context, float radius) {
             super(context);
+            this.radius = radius;
+            setClickable(false);
+            rayPaint.setStyle(Paint.Style.STROKE);
+            rayPaint.setStrokeCap(Paint.Cap.ROUND);
+
             animator = ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(2200L);
+            animator.setDuration(3200L);
             animator.setRepeatCount(ValueAnimator.INFINITE);
             animator.setInterpolator(new LinearInterpolator());
             animator.addUpdateListener(anim -> {
-                t = (float) anim.getAnimatedValue();
+                phase = (float) anim.getAnimatedValue();
                 invalidate();
             });
         }
@@ -325,15 +289,42 @@ public final class MusaOrbitBadgeHelper {
             float h = getHeight();
             if (w <= 0f || h <= 0f) return;
 
-            for (int i = 0; i < POINTS.length; i++) {
-                float alphaWave = 0.5f + 0.5f * (float) Math.sin((t * Math.PI * 2.0) + i * 1.2f);
-                int alpha = (int) (alphaWave * 190f);
-                paint.setColor(i % 2 == 0
-                        ? Color.argb(alpha, 255, 245, 200)
-                        : Color.argb(alpha, 255, 160, 210));
-                float r = dp(getContext(), 1.1f + alphaWave * 1.4f);
-                canvas.drawCircle(w * POINTS[i][0], h * POINTS[i][1], r, paint);
+            float inset = dp(getContext(), 1.5f);
+            clipRect.set(inset, inset, w - inset, h - inset);
+            clipPath.reset();
+            float corner = Math.max(0f, radius - inset);
+            clipPath.addRoundRect(clipRect, corner, corner, Path.Direction.CW);
+
+            int save = canvas.save();
+            canvas.clipPath(clipPath);
+
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            int rayCount = 10;
+            int[] rayColors = new int[]{
+                    Color.argb(55, 255, 213, 107),
+                    Color.argb(48, 199, 146, 255),
+                    Color.argb(48, 167, 243, 200),
+                    Color.argb(55, 255, 133, 179)
+            };
+
+            for (int i = 0; i < rayCount; i++) {
+                double angle = (Math.PI * 2.0 * i / rayCount) + (phase * Math.PI * 2.0);
+                float pulse = 0.6f + 0.4f * (float) Math.sin(phase * Math.PI * 2.0 + i);
+                float innerR = h * 0.08f;
+                float outerR = radius * (0.85f * pulse);
+
+                float x1 = cx + (float) Math.cos(angle) * innerR;
+                float y1 = cy + (float) Math.sin(angle) * innerR;
+                float x2 = cx + (float) Math.cos(angle) * outerR;
+                float y2 = cy + (float) Math.sin(angle) * outerR;
+
+                rayPaint.setStrokeWidth(dp(getContext(), 0.9f));
+                rayPaint.setColor(rayColors[i % rayColors.length]);
+                canvas.drawLine(x1, y1, x2, y2, rayPaint);
             }
+
+            canvas.restoreToCount(save);
         }
     }
 
