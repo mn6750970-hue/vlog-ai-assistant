@@ -28,7 +28,9 @@
 
     <application
         android:allowBackup="true"
-        android:label="Vlog AI Assistant"
+        android:icon="@drawable/ic_launcher_logo"
+        android:roundIcon="@drawable/ic_launcher_logo"
+        android:label="Nova AI"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.Light.DarkActionBar"
         android:usesCleartextTraffic="false"
