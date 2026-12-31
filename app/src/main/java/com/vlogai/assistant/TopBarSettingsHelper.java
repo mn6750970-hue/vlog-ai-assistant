@@ -8,11 +8,15 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -39,14 +43,14 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class TopBarSettingsHelper {
+
+    private static final String TAG = "NovaRouter";
 
     public static final String PREFS_NAME = "app_mousa_prefs";
     public static final String KEY_GEMINI_1 = "gemini_key_1";
@@ -70,7 +74,7 @@ public final class TopBarSettingsHelper {
     public static final String KEY_OK_COUNT = "stats_ok_count";
     public static final String KEY_FAIL_COUNT = "stats_fail_count";
 
-    public static final String DEFAULT_MODEL_ID = "gemini-2.5-flash";
+    public static final String DEFAULT_MODEL_ID = "";
     public static final String WELCOME_PILL_TEXT = "Welcome to my app";
 
     private static final ExecutorService IO_POOL = Executors.newCachedThreadPool();
@@ -107,7 +111,6 @@ public final class TopBarSettingsHelper {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
 
-        // '=' بٹن: صرف 1-26 پینل کھولے
         TextView menuBtn = makeCircleButton(activity, "=");
         menuBtn.setOnClickListener(v -> openSettingsFromMenu(activity, listener));
         row.addView(menuBtn);
@@ -155,7 +158,6 @@ public final class TopBarSettingsHelper {
         });
         rightPill.addView(editBtn);
 
-        // '••' بٹن: صرف اضافی سیکشن
         TextView twoDotsBtn = new TextView(activity);
         twoDotsBtn.setText("••");
         twoDotsBtn.setTextColor(Color.parseColor("#0F172A"));
@@ -220,9 +222,10 @@ public final class TopBarSettingsHelper {
         String clean = text.replace("*", "").replace("#", "").trim();
         if (TextUtils.isEmpty(clean)) return;
 
+        Context appCtx = context.getApplicationContext();
         if (ttsEngine == null) {
             pendingSpeech = clean;
-            initTts(context);
+            initTts(appCtx);
             return;
         }
         if (!ttsReady) {
@@ -230,8 +233,7 @@ public final class TopBarSettingsHelper {
             return;
         }
 
-        SharedPreferences prefs = context.getApplicationContext()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         float rate = prefs.getFloat(KEY_TTS_RATE, 1.0f);
         float pitch = prefs.getFloat(KEY_TTS_PITCH, 1.0f);
         ttsEngine.setSpeechRate(rate);
@@ -289,11 +291,33 @@ public final class TopBarSettingsHelper {
             @Override
             public void onError(String errorMessage) {
                 if (isTtsEnabled(context)) {
-                    speakReply(context, "معذرت، سرور سے جواب نہیں مل سکا۔");
+                    speakReply(context, buildSpokenError(errorMessage));
                 }
                 if (callback != null) callback.onError(errorMessage);
             }
         });
+    }
+
+    private static String buildSpokenError(String errorMessage) {
+        if (TextUtils.isEmpty(errorMessage)) {
+            return "سرور سے جواب نہیں مل سکا۔";
+        }
+        if (errorMessage.contains("401") || errorMessage.contains("403")) {
+            return "اے پی آئی کی غلط ہے یا اجازت نہیں ہے۔";
+        }
+        if (errorMessage.contains("404")) {
+            return "ماڈل یا اینڈ پوائنٹ نہیں ملا۔";
+        }
+        if (errorMessage.contains("429")) {
+            return "ریٹ لمٹ یا کوٹہ پورا ہو گیا ہے۔";
+        }
+        if (errorMessage.contains("انٹرنیٹ")) {
+            return "انٹرنیٹ کنکشن موجود نہیں ہے۔";
+        }
+        if (errorMessage.contains("ماڈل ID")) {
+            return "پہلے ایکٹیو ماڈل ID درج کریں۔";
+        }
+        return "سرور سے رابطہ مکمل نہیں ہو سکا۔";
     }
 
     public static void flushOfflineQueue(Context context, DirectReplyCallback callback) {
@@ -357,13 +381,39 @@ public final class TopBarSettingsHelper {
         return ordered;
     }
 
-    private static List<String> getCandidateModels(String primaryModel) {
-        Set<String> models = new LinkedHashSet<>();
-        if (!TextUtils.isEmpty(primaryModel)) models.add(primaryModel.trim());
-        models.add("gemini-2.5-flash");
-        models.add("gemini-2.0-flash");
-        models.add("gemini-1.5-flash");
-        return new ArrayList<>(models);
+    private static boolean isNetworkAvailable(Context context) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network net = cm.getActiveNetwork();
+                if (net == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                return caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static String normalizeBaseUrl(String raw) {
+        if (TextUtils.isEmpty(raw)) return "";
+        String clean = raw.trim();
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            clean = "http://" + clean;
+        }
+        while (clean.endsWith("/")) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        return clean;
+    }
+
+    private static boolean isOpenRouterKey(String key) {
+        if (TextUtils.isEmpty(key)) return false;
+        return key.startsWith("or-") || key.startsWith("sk-or-");
     }
 
     public static void sendGeminiPrompt(Context context,
@@ -381,195 +431,386 @@ public final class TopBarSettingsHelper {
         Context appCtx = context.getApplicationContext();
         SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String primaryModel = getModelId(appCtx);
-        String proxyUrl = prefs.getString(KEY_PROXY_URL, "").trim();
+        String proxyUrl = normalizeBaseUrl(prefs.getString(KEY_PROXY_URL, ""));
         String systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, "").trim();
         int startSlot = clampSlot(prefs.getInt(KEY_ACTIVE_KEY_SLOT, 1));
         boolean autoRotate = prefs.getBoolean(KEY_AUTO_ROTATE, true);
         String[] keys = getOrderedKeys(prefs, startSlot);
-        List<String> models = getCandidateModels(primaryModel);
         String cleanPrompt = userPrompt.trim();
 
-        IO_POOL.execute(() -> {
-            String lastError = "کوئی کی سیٹ نہیں ہے۔ پینل میں کی ڈالیں۔";
-            boolean triedFirstNonEmptyKey = false;
-            for (String modelId : models) {
-                for (int i = 0; i < keys.length; i++) {
-                    String apiKey = keys[i];
-                    if (TextUtils.isEmpty(apiKey)) continue;
-                    if (!autoRotate && triedFirstNonEmptyKey) break;
-                    triedFirstNonEmptyKey = true;
-                    int actualSlot = ((startSlot - 1 + i) % 4) + 1;
-                    try {
-                        String reply = postUniversal(modelId, apiKey.trim(), proxyUrl, systemPrompt, cleanPrompt);
-                        if (!TextUtils.isEmpty(reply)) {
-                            String trimmed = reply.trim();
-                            int ok = prefs.getInt(KEY_OK_COUNT, 0) + 1;
-                            prefs.edit()
-                                    .putInt(KEY_ACTIVE_KEY_SLOT, actualSlot)
-                                    .putString(KEY_MODEL_ID, modelId)
-                                    .putString(KEY_LAST_REPLY, trimmed)
-                                    .putInt(KEY_OK_COUNT, ok)
-                                    .apply();
-                            final int usedSlot = actualSlot;
-                            MAIN_HANDLER.post(() -> {
-                                if (callback != null) callback.onSuccess(trimmed, usedSlot);
-                            });
-                            return;
-                        }
-                    } catch (Exception e) {
-                        lastError = modelId + " / سلاٹ #" + actualSlot + ": " + e.getMessage();
-                        if (!autoRotate) break;
-                    }
-                }
-                if (!autoRotate && triedFirstNonEmptyKey) break;
+        boolean hasAnyKey = false;
+        for (String k : keys) {
+            if (!TextUtils.isEmpty(k)) {
+                hasAnyKey = true;
+                break;
             }
-            int fail = prefs.getInt(KEY_FAIL_COUNT, 0) + 1;
-            prefs.edit().putInt(KEY_FAIL_COUNT, fail).apply();
+        }
+
+        if (TextUtils.isEmpty(primaryModel) && TextUtils.isEmpty(proxyUrl)) {
+            if (callback != null) {
+                callback.onError("پینل میں 2. ایکٹیو ماڈل ID یا 7. پراکسی URL درج کریں۔");
+            }
+            return;
+        }
+
+        if (hasAnyKey && TextUtils.isEmpty(primaryModel)) {
+            if (callback != null) {
+                callback.onError("API key کے ساتھ 2. ایکٹیو ماڈل ID درج کریں۔");
+            }
+            return;
+        }
+
+        if (!hasAnyKey && TextUtils.isEmpty(proxyUrl)) {
+            if (callback != null) {
+                callback.onError("کم از کم ایک API key یا پراکسی URL درج کریں۔");
+            }
+            return;
+        }
+
+        String effectiveModel = !TextUtils.isEmpty(primaryModel) ? primaryModel : "llama3.2";
+
+        if (!isNetworkAvailable(appCtx) && TextUtils.isEmpty(proxyUrl)) {
             if (prefs.getBoolean(KEY_AUTO_LOG, true)) {
                 enqueueOfflinePrompt(prefs, cleanPrompt);
             }
-            final String err = lastError;
-            MAIN_HANDLER.post(() -> {
-                if (callback != null) callback.onError(err);
-            });
+            if (callback != null) {
+                callback.onError("انٹرنیٹ کنکشن موجود نہیں ہے۔ پرامپٹ کیو میں محفوظ کر دیا گیا ہے۔");
+            }
+            return;
+        }
+
+        IO_POOL.execute(() -> {
+            String result = callWithUniversalRouter(
+                    prefs, effectiveModel, proxyUrl, systemPrompt, cleanPrompt, keys, startSlot, autoRotate);
+
+            if (result.startsWith("OK|")) {
+                int secondPipe = result.indexOf('|', 3);
+                int usedSlot = startSlot;
+                String replyText = result;
+                if (secondPipe > 3) {
+                    try {
+                        usedSlot = Integer.parseInt(result.substring(3, secondPipe));
+                    } catch (Exception ignored) {
+                    }
+                    replyText = result.substring(secondPipe + 1);
+                }
+                final int finalSlot = usedSlot;
+                final String finalReply = replyText;
+                MAIN_HANDLER.post(() -> {
+                    if (callback != null) callback.onSuccess(finalReply, finalSlot);
+                });
+            } else {
+                String err = result.startsWith("ERR|0|") ? result.substring(6) : result;
+                boolean isClientOrQuotaError = err.contains("HTTP 400") || err.contains("HTTP 401")
+                        || err.contains("HTTP 403") || err.contains("HTTP 404") || err.contains("HTTP 429");
+                if (!isClientOrQuotaError && prefs.getBoolean(KEY_AUTO_LOG, true)) {
+                    enqueueOfflinePrompt(prefs, cleanPrompt);
+                }
+                final String finalErr = err;
+                MAIN_HANDLER.post(() -> {
+                    if (callback != null) callback.onError(finalErr);
+                });
+            }
         });
     }
 
-    private static String postUniversal(String modelId,
-                                        String apiKey,
-                                        String proxyUrl,
-                                        String systemPrompt,
-                                        String userPrompt) throws Exception {
-        boolean looksLikeBearer = apiKey.startsWith("sk-") || apiKey.startsWith("or-");
-        String cleanProxy = TextUtils.isEmpty(proxyUrl)
-                ? ""
-                : (proxyUrl.endsWith("/") ? proxyUrl.substring(0, proxyUrl.length() - 1) : proxyUrl);
+    private static String callWithUniversalRouter(SharedPreferences prefs,
+                                                  String modelId,
+                                                  String proxyUrl,
+                                                  String systemPrompt,
+                                                  String userPrompt,
+                                                  String[] orderedKeys,
+                                                  int startSlot,
+                                                  boolean autoRotate) {
+        String cleanModel = modelId.trim();
+        String cleanProxy = normalizeBaseUrl(proxyUrl);
 
-        if (looksLikeBearer && !TextUtils.isEmpty(cleanProxy)) {
-            return postOpenAiCompatible(cleanProxy, modelId, apiKey, systemPrompt, userPrompt);
+        List<String> errorLog = new ArrayList<>();
+        boolean triedAnyKey = false;
+
+        for (int i = 0; i < orderedKeys.length; i++) {
+            String key = orderedKeys[i];
+            if (TextUtils.isEmpty(key)) continue;
+            if (!autoRotate && triedAnyKey) break;
+            triedAnyKey = true;
+
+            int actualSlot = ((startSlot - 1 + i) % 4) + 1;
+            List<RouteAttempt> attempts = buildAttempts(cleanModel, key.trim(), cleanProxy, systemPrompt, userPrompt);
+
+            for (RouteAttempt attempt : attempts) {
+                try {
+                    String reply = executeAttempt(attempt);
+                    if (!TextUtils.isEmpty(reply)) {
+                        String trimmed = reply.trim();
+                        Log.w(TAG, "Success via " + attempt.label + " on slot #" + actualSlot);
+                        prefs.edit()
+                                .putInt(KEY_ACTIVE_KEY_SLOT, actualSlot)
+                                .putString(KEY_LAST_REPLY, trimmed)
+                                .putInt(KEY_OK_COUNT, prefs.getInt(KEY_OK_COUNT, 0) + 1)
+                                .apply();
+                        return "OK|" + actualSlot + "|" + trimmed;
+                    }
+                } catch (Exception ex) {
+                    String entry = attempt.label + " #" + actualSlot + ": " + ex.getMessage();
+                    if (errorLog.size() < 4) errorLog.add(entry);
+                    Log.w(TAG, "Attempt failed: " + entry);
+                }
+            }
         }
 
-        String endpoint;
-        if (!TextUtils.isEmpty(cleanProxy)) {
-            if (cleanProxy.contains(":generateContent")) {
-                endpoint = cleanProxy;
-            } else if (cleanProxy.endsWith("/v1beta")) {
-                endpoint = cleanProxy + "/models/" + modelId + ":generateContent";
+        if (!triedAnyKey && !TextUtils.isEmpty(cleanProxy)) {
+            List<RouteAttempt> localAttempts = buildAttempts(cleanModel, "", cleanProxy, systemPrompt, userPrompt);
+            for (RouteAttempt attempt : localAttempts) {
+                try {
+                    String reply = executeAttempt(attempt);
+                    if (!TextUtils.isEmpty(reply)) {
+                        String trimmed = reply.trim();
+                        prefs.edit()
+                                .putString(KEY_LAST_REPLY, trimmed)
+                                .putInt(KEY_OK_COUNT, prefs.getInt(KEY_OK_COUNT, 0) + 1)
+                                .apply();
+                        return "OK|0|" + trimmed;
+                    }
+                } catch (Exception ex) {
+                    String entry = attempt.label + " (لوکل): " + ex.getMessage();
+                    if (errorLog.size() < 4) errorLog.add(entry);
+                }
+            }
+        }
+
+        prefs.edit().putInt(KEY_FAIL_COUNT, prefs.getInt(KEY_FAIL_COUNT, 0) + 1).apply();
+        String combinedError = errorLog.isEmpty()
+                ? "کوئی API key یا پراکسی سیٹ نہیں ہے۔"
+                : TextUtils.join(" | ", errorLog);
+        return "ERR|0|" + combinedError;
+    }
+
+    private static List<RouteAttempt> buildAttempts(String model,
+                                                  String key,
+                                                  String proxy,
+                                                  String systemPrompt,
+                                                  String userPrompt) {
+        List<RouteAttempt> list = new ArrayList<>();
+        String lowerModel = model.toLowerCase(Locale.US);
+        String lowerProxy = proxy.toLowerCase(Locale.US);
+
+        if (!TextUtils.isEmpty(proxy) && !lowerProxy.contains("generativelanguage.googleapis.com")) {
+            if (lowerProxy.contains("anthropic.com")) {
+                String antUrl = proxy.endsWith("/messages")
+                        ? proxy
+                        : (proxy.endsWith("/v1") ? proxy + "/messages" : proxy + "/v1/messages");
+                list.add(RouteAttempt.anthropic(antUrl, stripPrefix(model), key, systemPrompt, userPrompt, "Proxy-Anthropic"));
             } else {
-                endpoint = cleanProxy + "/v1beta/models/" + modelId + ":generateContent";
+                String openAiUrl = proxy.endsWith("/chat/completions")
+                        ? proxy
+                        : (proxy.endsWith("/v1") ? proxy + "/chat/completions" : proxy + "/v1/chat/completions");
+                list.add(RouteAttempt.openAi(openAiUrl, model, key, systemPrompt, userPrompt, "Proxy-OpenAI"));
+            }
+        }
+
+        if (TextUtils.isEmpty(key)) {
+            return list;
+        }
+
+        if (isOpenRouterKey(key) || (model.contains("/") && !lowerModel.startsWith("models/"))) {
+            list.add(RouteAttempt.openAi(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    model, key, systemPrompt, userPrompt, "OpenRouter"));
+            return list;
+        }
+
+        if (key.startsWith("sk-ant-")) {
+            list.add(RouteAttempt.anthropic(
+                    "https://api.anthropic.com/v1/messages",
+                    stripPrefix(model), key, systemPrompt, userPrompt, "Anthropic"));
+            return list;
+        }
+
+        if (key.startsWith("gsk_")) {
+            list.add(RouteAttempt.openAi(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    model, key, systemPrompt, userPrompt, "Groq"));
+            return list;
+        }
+
+        if (lowerModel.startsWith("deepseek")) {
+            list.add(RouteAttempt.openAi(
+                    "https://api.deepseek.com/chat/completions",
+                    model, key, systemPrompt, userPrompt, "DeepSeek"));
+            return list;
+        }
+
+        if (key.startsWith("sk-")) {
+            list.add(RouteAttempt.openAi(
+                    "https://api.openai.com/v1/chat/completions",
+                    model, key, systemPrompt, userPrompt, "OpenAI"));
+            return list;
+        }
+
+        String gemModel = stripPrefix(model);
+        if (gemModel.startsWith("models/")) gemModel = gemModel.substring("models/".length());
+        String gemUrl;
+        if (!TextUtils.isEmpty(proxy) && lowerProxy.contains("generativelanguage.googleapis.com")) {
+            if (proxy.contains(":generateContent")) {
+                gemUrl = proxy;
+            } else if (proxy.endsWith("/v1beta") || proxy.endsWith("/v1")) {
+                gemUrl = proxy + "/models/" + gemModel + ":generateContent?key=" + key;
+            } else {
+                gemUrl = proxy + "/v1beta/models/" + gemModel + ":generateContent?key=" + key;
             }
         } else {
-            endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
-                    + modelId + ":generateContent?key=" + apiKey;
+            gemUrl = "https://generativelanguage.googleapis.com/v1beta/models/"
+                    + gemModel + ":generateContent?key=" + key;
         }
+        list.add(RouteAttempt.gemini(gemUrl, key, systemPrompt, userPrompt, "Gemini"));
+        return list;
+    }
 
-        JSONObject payload = new JSONObject();
-        JSONArray contents = new JSONArray();
-        JSONObject userTurn = new JSONObject();
-        userTurn.put("role", "user");
-        JSONArray parts = new JSONArray();
-        parts.put(new JSONObject().put("text", userPrompt));
-        userTurn.put("parts", parts);
-        contents.put(userTurn);
-        payload.put("contents", contents);
-
-        if (!TextUtils.isEmpty(systemPrompt)) {
-            JSONObject sysInstr = new JSONObject();
-            JSONArray sysParts = new JSONArray();
-            sysParts.put(new JSONObject().put("text", systemPrompt));
-            sysInstr.put("parts", sysParts);
-            payload.put("system_instruction", sysInstr);
-        }
-
-        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+    private static String executeAttempt(RouteAttempt attempt) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(attempt.endpoint).openConnection();
         try {
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(45000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            if (!TextUtils.isEmpty(cleanProxy)) {
-                conn.setRequestProperty("x-goog-api-key", apiKey);
+
+            if ("openai".equals(attempt.kind)) {
+                if (!TextUtils.isEmpty(attempt.apiKey)) {
+                    conn.setRequestProperty("Authorization", "Bearer " + attempt.apiKey);
+                }
+                conn.setRequestProperty("HTTP-Referer", "https://github.com/mn6750970-hue/vlog-ai-assistant");
+                conn.setRequestProperty("X-Title", "Nova AI");
+            } else if ("anthropic".equals(attempt.kind)) {
+                if (!TextUtils.isEmpty(attempt.apiKey)) {
+                    conn.setRequestProperty("x-api-key", attempt.apiKey);
+                }
+                conn.setRequestProperty("anthropic-version", "2023-06-01");
+            } else if ("gemini".equals(attempt.kind) && !attempt.endpoint.contains("?key=") && !TextUtils.isEmpty(attempt.apiKey)) {
+                conn.setRequestProperty("x-goog-api-key", attempt.apiKey);
             }
 
-            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] body = attempt.payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
             }
 
             int code = conn.getResponseCode();
             String rawResp = readResponse(conn, code);
-
             if (code < 200 || code >= 300) {
                 throw new Exception("HTTP " + code + " - " + rawResp);
             }
 
             JSONObject root = new JSONObject(rawResp);
-            JSONArray candidates = root.optJSONArray("candidates");
-            if (candidates == null || candidates.length() == 0) {
-                throw new Exception("Empty candidates");
+            if ("openai".equals(attempt.kind)) {
+                JSONArray choices = root.optJSONArray("choices");
+                if (choices == null || choices.length() == 0) {
+                    throw new Exception("Empty choices");
+                }
+                JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
+                return msg != null ? msg.optString("content", "") : "";
+            } else if ("anthropic".equals(attempt.kind)) {
+                JSONArray content = root.optJSONArray("content");
+                if (content == null || content.length() == 0) {
+                    throw new Exception("Empty content");
+                }
+                return content.getJSONObject(0).optString("text", "");
+            } else {
+                JSONArray candidates = root.optJSONArray("candidates");
+                if (candidates == null || candidates.length() == 0) {
+                    throw new Exception("Empty candidates");
+                }
+                JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
+                JSONArray outParts = content != null ? content.optJSONArray("parts") : null;
+                if (outParts == null || outParts.length() == 0) {
+                    throw new Exception("Empty parts");
+                }
+                return outParts.getJSONObject(0).optString("text", "");
             }
-            JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
-            JSONArray outParts = content != null ? content.optJSONArray("parts") : null;
-            if (outParts == null || outParts.length() == 0) {
-                throw new Exception("Empty parts");
-            }
-            return outParts.getJSONObject(0).optString("text", "");
         } finally {
             conn.disconnect();
         }
     }
 
-    private static String postOpenAiCompatible(String cleanProxy,
-                                               String modelId,
-                                               String apiKey,
-                                               String systemPrompt,
-                                               String userPrompt) throws Exception {
-        String endpoint = cleanProxy.endsWith("/chat/completions")
-                ? cleanProxy
-                : cleanProxy + "/chat/completions";
+    private static final class RouteAttempt {
+        final String kind;
+        final String endpoint;
+        final String apiKey;
+        final String label;
+        final JSONObject payload;
 
-        JSONArray messages = new JSONArray();
-        if (!TextUtils.isEmpty(systemPrompt)) {
-            messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
+        private RouteAttempt(String kind, String endpoint, String apiKey, String label, JSONObject payload) {
+            this.kind = kind;
+            this.endpoint = endpoint;
+            this.apiKey = apiKey;
+            this.label = label;
+            this.payload = payload;
         }
-        messages.put(new JSONObject().put("role", "user").put("content", userPrompt));
 
-        JSONObject payload = new JSONObject();
-        payload.put("model", modelId);
-        payload.put("messages", messages);
-
-        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-        try {
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(20000);
-            conn.setReadTimeout(45000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-
-            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body);
+        static RouteAttempt openAi(String endpoint, String modelId, String apiKey,
+                                   String systemPrompt, String userPrompt, String label) {
+            JSONObject payload = new JSONObject();
+            try {
+                JSONArray messages = new JSONArray();
+                if (!TextUtils.isEmpty(systemPrompt)) {
+                    messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
+                }
+                messages.put(new JSONObject().put("role", "user").put("content", userPrompt));
+                payload.put("model", modelId);
+                payload.put("messages", messages);
+                payload.put("max_tokens", 1024);
+            } catch (Exception ignored) {
             }
-
-            int code = conn.getResponseCode();
-            String rawResp = readResponse(conn, code);
-
-            if (code < 200 || code >= 300) {
-                throw new Exception("HTTP " + code + " - " + rawResp);
-            }
-
-            JSONObject root = new JSONObject(rawResp);
-            JSONArray choices = root.optJSONArray("choices");
-            if (choices == null || choices.length() == 0) {
-                throw new Exception("Empty choices");
-            }
-            JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
-            return msg != null ? msg.optString("content", "") : "";
-        } finally {
-            conn.disconnect();
+            return new RouteAttempt("openai", endpoint, apiKey, label, payload);
         }
+
+        static RouteAttempt anthropic(String endpoint, String modelId, String apiKey,
+                                      String systemPrompt, String userPrompt, String label) {
+            JSONObject payload = new JSONObject();
+            try {
+                JSONArray messages = new JSONArray();
+                messages.put(new JSONObject().put("role", "user").put("content", userPrompt));
+                payload.put("model", modelId);
+                payload.put("max_tokens", 1024);
+                payload.put("messages", messages);
+                if (!TextUtils.isEmpty(systemPrompt)) {
+                    payload.put("system", systemPrompt);
+                }
+            } catch (Exception ignored) {
+            }
+            return new RouteAttempt("anthropic", endpoint, apiKey, label, payload);
+        }
+
+        static RouteAttempt gemini(String endpoint, String apiKey,
+                                   String systemPrompt, String userPrompt, String label) {
+            JSONObject payload = new JSONObject();
+            try {
+                JSONArray contents = new JSONArray();
+                JSONObject userTurn = new JSONObject();
+                userTurn.put("role", "user");
+                JSONArray parts = new JSONArray();
+                parts.put(new JSONObject().put("text", userPrompt));
+                userTurn.put("parts", parts);
+                contents.put(userTurn);
+                payload.put("contents", contents);
+
+                if (!TextUtils.isEmpty(systemPrompt)) {
+                    JSONObject sysInstr = new JSONObject();
+                    JSONArray sysParts = new JSONArray();
+                    sysParts.put(new JSONObject().put("text", systemPrompt));
+                    sysInstr.put("parts", sysParts);
+                    payload.put("system_instruction", sysInstr);
+                }
+            } catch (Exception ignored) {
+            }
+            return new RouteAttempt("gemini", endpoint, apiKey, label, payload);
+        }
+    }
+
+    private static String stripPrefix(String model) {
+        if (TextUtils.isEmpty(model)) return "";
+        int idx = model.indexOf('/');
+        return idx > 0 ? model.substring(idx + 1) : model;
     }
 
     private static String readResponse(HttpURLConnection conn, int code) throws Exception {
@@ -654,7 +895,7 @@ public final class TopBarSettingsHelper {
         box.addView(heading);
 
         TextView subHeading = new TextView(activity);
-        subHeading.setText("'=' مینو سے کھلا • ترتیب وار 1 سے 26");
+        subHeading.setText("یونیورسل ملٹی پرووائیڈر انجن • '=' مینو سے کھلا");
         subHeading.setTextColor(Color.parseColor("#94A3B8"));
         subHeading.setTextSize(13f);
         subHeading.setPadding(0, dp(activity, 4), 0, dp(activity, 14));
@@ -692,10 +933,10 @@ public final class TopBarSettingsHelper {
         box.addView(statusCard);
 
         EditText modelInput = addLabeledLine(activity, box,
-                "2. ایکٹیو ماڈل ID", "مثال: gemini-2.5-flash",
+                "2. ایکٹیو ماڈل ID", "کسی بھی پرووائیڈر کا نیا ID درج کریں",
                 prefs.getString(KEY_MODEL_ID, DEFAULT_MODEL_ID));
         EditText key1 = addLabeledLine(activity, box,
-                "3. پہلی کی", "بنیادی کی",
+                "3. پہلی کی", "بنیادی کی (Gemini / sk- / or- / sk-or- / sk-ant- / gsk_)",
                 prefs.getString(KEY_GEMINI_1, ""));
         EditText key2 = addLabeledLine(activity, box,
                 "4. دوسری کی", "پہلی متبادل کی",
@@ -707,17 +948,17 @@ public final class TopBarSettingsHelper {
                 "6. چوتھی کی", "ریزرو کی",
                 prefs.getString(KEY_GEMINI_4, ""));
         EditText proxyInput = addLabeledLine(activity, box,
-                "7. پراکسی / اینڈ پوائنٹ URL", "اختیاری گیٹ وے",
+                "7. پراکسی / اینڈ پوائنٹ URL", "اختیاری (OpenAI-compatible / Ollama / vLLM)",
                 prefs.getString(KEY_PROXY_URL, ""));
 
         Switch autoLogSwitch = addLabeledSwitchLine(activity, box,
-                "8. آٹو لاگ", "فیل پرامپٹس کیو میں محفوظ کریں",
+                "8. آٹو لاگ", "فیل نیٹ ورک پرامپٹس کیو میں محفوظ کریں",
                 prefs.getBoolean(KEY_AUTO_LOG, true));
         Switch ttsSwitch = addLabeledSwitchLine(activity, box,
                 "9. آٹو آواز (TTS)", "جواب خود بخود بول کر سنائیں",
                 prefs.getBoolean(KEY_TTS_ENABLED, true));
         Switch autoRotateSwitch = addLabeledSwitchLine(activity, box,
-                "10. آٹو روٹیٹ کیز", "خرابی پر بیک اپ کیز اور ماڈل آزمائیں",
+                "10. آٹو روٹیٹ کیز", "خرابی پر اگلی کی/سلاٹ آزمائیں",
                 prefs.getBoolean(KEY_AUTO_ROTATE, true));
         Switch overlayAutoSwitch = addLabeledSwitchLine(activity, box,
                 "11. اوورلے آٹو اسٹارٹ", "فلوٹنگ اوورلے کی تیاری",
@@ -734,7 +975,7 @@ public final class TopBarSettingsHelper {
                             .putString(KEY_GEMINI_2, key2.getText().toString().trim())
                             .putString(KEY_GEMINI_3, key3.getText().toString().trim())
                             .putString(KEY_GEMINI_4, key4.getText().toString().trim())
-                            .putString(KEY_PROXY_URL, proxyInput.getText().toString().trim())
+                            .putString(KEY_PROXY_URL, normalizeBaseUrl(proxyInput.getText().toString()))
                             .putBoolean(KEY_TTS_ENABLED, ttsSwitch.isChecked())
                             .putBoolean(KEY_AUTO_ROTATE, autoRotateSwitch.isChecked())
                             .apply();
@@ -774,7 +1015,7 @@ public final class TopBarSettingsHelper {
         addActionLine(activity, box,
                 "16. لائبریری اور نوٹ بکس", "محفوظ کنفگ اسنیپ شاٹ", "کھولیں", () -> {
                     String snapshot = "اسٹور: " + PREFS_NAME
-                            + "\nماڈل: " + getModelId(activity)
+                            + "\nماڈل: " + (TextUtils.isEmpty(getModelId(activity)) ? "سیٹ نہیں" : getModelId(activity))
                             + "\nموڈ: " + prefs.getString(KEY_MODE, "Auto")
                             + "\nسلاٹ: #" + clampSlot(prefs.getInt(KEY_ACTIVE_KEY_SLOT, 1))
                             + "\nآواز رفتار: " + prefs.getFloat(KEY_TTS_RATE, 1.0f);
@@ -901,14 +1142,13 @@ public final class TopBarSettingsHelper {
 
         saveBtn.setOnClickListener(v -> {
             String chosenModel = modelInput.getText().toString().trim();
-            if (TextUtils.isEmpty(chosenModel)) chosenModel = DEFAULT_MODEL_ID;
             prefs.edit()
                     .putString(KEY_MODEL_ID, chosenModel)
                     .putString(KEY_GEMINI_1, key1.getText().toString().trim())
                     .putString(KEY_GEMINI_2, key2.getText().toString().trim())
                     .putString(KEY_GEMINI_3, key3.getText().toString().trim())
                     .putString(KEY_GEMINI_4, key4.getText().toString().trim())
-                    .putString(KEY_PROXY_URL, proxyInput.getText().toString().trim())
+                    .putString(KEY_PROXY_URL, normalizeBaseUrl(proxyInput.getText().toString()))
                     .putBoolean(KEY_AUTO_LOG, autoLogSwitch.isChecked())
                     .putBoolean(KEY_TTS_ENABLED, ttsSwitch.isChecked())
                     .putBoolean(KEY_AUTO_ROTATE, autoRotateSwitch.isChecked())
@@ -946,7 +1186,7 @@ public final class TopBarSettingsHelper {
             obj.put(KEY_GEMINI_2, key2.getText().toString().trim());
             obj.put(KEY_GEMINI_3, key3.getText().toString().trim());
             obj.put(KEY_GEMINI_4, key4.getText().toString().trim());
-            obj.put(KEY_PROXY_URL, proxyInput.getText().toString().trim());
+            obj.put(KEY_PROXY_URL, normalizeBaseUrl(proxyInput.getText().toString()));
             obj.put(KEY_AUTO_LOG, autoLogSwitch.isChecked());
             obj.put(KEY_TTS_ENABLED, ttsSwitch.isChecked());
             obj.put(KEY_AUTO_ROTATE, autoRotateSwitch.isChecked());
@@ -969,14 +1209,14 @@ public final class TopBarSettingsHelper {
                     try {
                         JSONObject in = new JSONObject(jsonBox.getText().toString().trim());
                         String importedModel = in.optString(KEY_MODEL_ID, DEFAULT_MODEL_ID);
-                        if (TextUtils.isEmpty(importedModel)) importedModel = DEFAULT_MODEL_ID;
                         int importedSlot = clampSlot(in.optInt(KEY_ACTIVE_KEY_SLOT, 1));
+                        String importedProxy = normalizeBaseUrl(in.optString(KEY_PROXY_URL, ""));
                         modelInput.setText(importedModel);
                         key1.setText(in.optString(KEY_GEMINI_1, ""));
                         key2.setText(in.optString(KEY_GEMINI_2, ""));
                         key3.setText(in.optString(KEY_GEMINI_3, ""));
                         key4.setText(in.optString(KEY_GEMINI_4, ""));
-                        proxyInput.setText(in.optString(KEY_PROXY_URL, ""));
+                        proxyInput.setText(importedProxy);
                         autoLogSwitch.setChecked(in.optBoolean(KEY_AUTO_LOG, true));
                         ttsSwitch.setChecked(in.optBoolean(KEY_TTS_ENABLED, true));
                         autoRotateSwitch.setChecked(in.optBoolean(KEY_AUTO_ROTATE, true));
@@ -990,7 +1230,7 @@ public final class TopBarSettingsHelper {
                                 .putString(KEY_GEMINI_2, in.optString(KEY_GEMINI_2, ""))
                                 .putString(KEY_GEMINI_3, in.optString(KEY_GEMINI_3, ""))
                                 .putString(KEY_GEMINI_4, in.optString(KEY_GEMINI_4, ""))
-                                .putString(KEY_PROXY_URL, in.optString(KEY_PROXY_URL, ""))
+                                .putString(KEY_PROXY_URL, importedProxy)
                                 .putBoolean(KEY_AUTO_LOG, in.optBoolean(KEY_AUTO_LOG, true))
                                 .putBoolean(KEY_TTS_ENABLED, in.optBoolean(KEY_TTS_ENABLED, true))
                                 .putBoolean(KEY_AUTO_ROTATE, in.optBoolean(KEY_AUTO_ROTATE, true))
@@ -1013,7 +1253,7 @@ public final class TopBarSettingsHelper {
     private static String buildLiveStatusText(SharedPreferences prefs) {
         String mode = prefs.getString(KEY_MODE, "Auto");
         String model = prefs.getString(KEY_MODEL_ID, DEFAULT_MODEL_ID);
-        if (TextUtils.isEmpty(model)) model = DEFAULT_MODEL_ID;
+        if (TextUtils.isEmpty(model)) model = "سیٹ نہیں";
         int slot = clampSlot(prefs.getInt(KEY_ACTIVE_KEY_SLOT, 1));
         int configuredKeys = 0;
         if (!TextUtils.isEmpty(prefs.getString(KEY_GEMINI_1, ""))) configuredKeys++;
