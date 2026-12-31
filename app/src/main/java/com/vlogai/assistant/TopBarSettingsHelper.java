@@ -107,10 +107,9 @@ public final class TopBarSettingsHelper {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
 
+        // '=' بٹن: صرف 1-26 پینل کھولے
         TextView menuBtn = makeCircleButton(activity, "=");
-        menuBtn.setOnClickListener(v -> {
-            if (listener != null) listener.onMenuClicked();
-        });
+        menuBtn.setOnClickListener(v -> openSettingsFromMenu(activity, listener));
         row.addView(menuBtn);
 
         SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -131,7 +130,7 @@ public final class TopBarSettingsHelper {
             String nextMode = cycleMode(prefs);
             enforceWelcomeTextOnly(brandBadge, WELCOME_PILL_TEXT);
             if (listener != null) listener.onModeChanged(nextMode);
-            Toast.makeText(activity, "Mode: " + nextMode, Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "موڈ: " + nextMode, Toast.LENGTH_SHORT).show();
         });
         row.addView(brandBadge);
 
@@ -156,6 +155,7 @@ public final class TopBarSettingsHelper {
         });
         rightPill.addView(editBtn);
 
+        // '••' بٹن: صرف اضافی سیکشن
         TextView twoDotsBtn = new TextView(activity);
         twoDotsBtn.setText("••");
         twoDotsBtn.setTextColor(Color.parseColor("#0F172A"));
@@ -163,7 +163,9 @@ public final class TopBarSettingsHelper {
         twoDotsBtn.setTypeface(Typeface.DEFAULT_BOLD);
         twoDotsBtn.setGravity(Gravity.CENTER);
         twoDotsBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, 40), dp(activity, 36)));
-        twoDotsBtn.setOnClickListener(v -> openSettingsFromTwoDots(activity, listener));
+        twoDotsBtn.setOnClickListener(v -> {
+            if (listener != null) listener.onOpenSection("more");
+        });
         rightPill.addView(twoDotsBtn);
 
         row.addView(rightPill);
@@ -175,7 +177,7 @@ public final class TopBarSettingsHelper {
         return row;
     }
 
-    public static void openSettingsFromTwoDots(Activity activity, TopBarListener listener) {
+    public static void openSettingsFromMenu(Activity activity, TopBarListener listener) {
         if (activity == null || activity.isFinishing()) return;
         showSettingsSheet(activity, listener);
     }
@@ -302,7 +304,7 @@ public final class TopBarSettingsHelper {
         try {
             JSONArray arr = new JSONArray(raw);
             if (arr.length() == 0) {
-                Toast.makeText(context, "Queue khali hai", Toast.LENGTH_SHORT).show();
+                Toast.makeText(context, "کیو خالی ہے", Toast.LENGTH_SHORT).show();
                 return;
             }
             String nextPrompt = arr.getString(0);
@@ -311,7 +313,7 @@ public final class TopBarSettingsHelper {
             prefs.edit().putString(KEY_OFFLINE_QUEUE, remaining.toString()).apply();
             sendGeminiPromptAndSpeak(context, nextPrompt, callback);
         } catch (Exception e) {
-            Toast.makeText(context, "Queue error", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, "کیو میں خرابی", Toast.LENGTH_SHORT).show();
             if (callback != null) callback.onError("Queue error");
         }
     }
@@ -388,7 +390,7 @@ public final class TopBarSettingsHelper {
         String cleanPrompt = userPrompt.trim();
 
         IO_POOL.execute(() -> {
-            String lastError = "کوئی API کی سیٹ نہیں ہے۔ دو ڈاٹ میں کی ڈالیں۔";
+            String lastError = "کوئی کی سیٹ نہیں ہے۔ پینل میں کی ڈالیں۔";
             boolean triedFirstNonEmptyKey = false;
             for (String modelId : models) {
                 for (int i = 0; i < keys.length; i++) {
@@ -415,7 +417,7 @@ public final class TopBarSettingsHelper {
                             return;
                         }
                     } catch (Exception e) {
-                        lastError = modelId + " / Slot #" + actualSlot + ": " + e.getMessage();
+                        lastError = modelId + " / سلاٹ #" + actualSlot + ": " + e.getMessage();
                         if (!autoRotate) break;
                     }
                 }
@@ -645,14 +647,14 @@ public final class TopBarSettingsHelper {
         box.setBackgroundColor(Color.parseColor("#0F172A"));
 
         TextView heading = new TextView(activity);
-        heading.setText("App Musa Settings");
+        heading.setText("مکمل پینل و سیٹنگز (1–26)");
         heading.setTextColor(Color.parseColor("#FFD54F"));
         heading.setTextSize(20f);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(heading);
 
         TextView subHeading = new TextView(activity);
-        subHeading.setText("Numbered 1-26 • Universal key + TTS + Queue");
+        subHeading.setText("'=' مینو سے کھلا • ترتیب وار 1 سے 26");
         subHeading.setTextColor(Color.parseColor("#94A3B8"));
         subHeading.setTextSize(13f);
         subHeading.setPadding(0, dp(activity, 4), 0, dp(activity, 14));
@@ -668,7 +670,7 @@ public final class TopBarSettingsHelper {
         statusCard.setBackground(statusBg);
 
         TextView liveTitle = new TextView(activity);
-        liveTitle.setText("1. Live Engine (Tap to cycle mode)");
+        liveTitle.setText("1. لائیو انجن (موڈ بدلنے کے لیے ٹچ کریں)");
         liveTitle.setTextColor(Color.parseColor("#FFD54F"));
         liveTitle.setTextSize(15f);
         liveTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -685,49 +687,47 @@ public final class TopBarSettingsHelper {
             String nextMode = cycleMode(prefs);
             liveMeta.setText(buildLiveStatusText(prefs));
             if (listener != null) listener.onModeChanged(nextMode);
-            Toast.makeText(activity, "Mode: " + nextMode, Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "موڈ: " + nextMode, Toast.LENGTH_SHORT).show();
         });
         box.addView(statusCard);
 
         EditText modelInput = addLabeledLine(activity, box,
-                "2. Active Model ID", "Any model key/ID (e.g. gemini-2.5-flash)",
+                "2. ایکٹیو ماڈل ID", "مثال: gemini-2.5-flash",
                 prefs.getString(KEY_MODEL_ID, DEFAULT_MODEL_ID));
-
         EditText key1 = addLabeledLine(activity, box,
-                "3. API Key #1", "Primary model key",
+                "3. پہلی کی", "بنیادی کی",
                 prefs.getString(KEY_GEMINI_1, ""));
         EditText key2 = addLabeledLine(activity, box,
-                "4. API Key #2", "First fallback key",
+                "4. دوسری کی", "پہلی متبادل کی",
                 prefs.getString(KEY_GEMINI_2, ""));
         EditText key3 = addLabeledLine(activity, box,
-                "5. API Key #3", "Secondary backup key",
+                "5. تیسری کی", "دوسری بیک اپ کی",
                 prefs.getString(KEY_GEMINI_3, ""));
         EditText key4 = addLabeledLine(activity, box,
-                "6. API Key #4", "Reserve key",
+                "6. چوتھی کی", "ریزرو کی",
                 prefs.getString(KEY_GEMINI_4, ""));
-
         EditText proxyInput = addLabeledLine(activity, box,
-                "7. Proxy / Endpoint URL", "Optional gateway or reverse proxy",
+                "7. پراکسی / اینڈ پوائنٹ URL", "اختیاری گیٹ وے",
                 prefs.getString(KEY_PROXY_URL, ""));
 
         Switch autoLogSwitch = addLabeledSwitchLine(activity, box,
-                "8. Auto-Log", "Queue failed prompts & save logs",
+                "8. آٹو لاگ", "فیل پرامپٹس کیو میں محفوظ کریں",
                 prefs.getBoolean(KEY_AUTO_LOG, true));
         Switch ttsSwitch = addLabeledSwitchLine(activity, box,
-                "9. Auto Voice (TTS)", "Speak service replies aloud automatically",
+                "9. آٹو آواز (TTS)", "جواب خود بخود بول کر سنائیں",
                 prefs.getBoolean(KEY_TTS_ENABLED, true));
         Switch autoRotateSwitch = addLabeledSwitchLine(activity, box,
-                "10. Auto-Rotate Keys", "Try backup keys & models on error",
+                "10. آٹو روٹیٹ کیز", "خرابی پر بیک اپ کیز اور ماڈل آزمائیں",
                 prefs.getBoolean(KEY_AUTO_ROTATE, true));
         Switch overlayAutoSwitch = addLabeledSwitchLine(activity, box,
-                "11. Overlay Auto-Start", "Enable floating overlay readiness",
+                "11. اوورلے آٹو اسٹارٹ", "فلوٹنگ اوورلے کی تیاری",
                 prefs.getBoolean(KEY_OVERLAY_AUTO, false));
         Switch compactUiSwitch = addLabeledSwitchLine(activity, box,
-                "12. Compact Spacing", "Tighter padding for small screens",
+                "12. کمپیکٹ اسپیسنگ", "چھوٹی اسکرین کے لیے کم فاصلہ",
                 prefs.getBoolean(KEY_COMPACT_UI, false));
 
         addActionLine(activity, box,
-                "13. Test Server & Speak", "Live reply + voice readout test", "Test", () -> {
+                "13. سرور ٹیسٹ اور آواز", "لائیو جواب + آواز چیک کریں", "ٹیسٹ", () -> {
                     prefs.edit()
                             .putString(KEY_MODEL_ID, modelInput.getText().toString().trim())
                             .putString(KEY_GEMINI_1, key1.getText().toString().trim())
@@ -738,74 +738,74 @@ public final class TopBarSettingsHelper {
                             .putBoolean(KEY_TTS_ENABLED, ttsSwitch.isChecked())
                             .putBoolean(KEY_AUTO_ROTATE, autoRotateSwitch.isChecked())
                             .apply();
-                    Toast.makeText(activity, "Testing server...", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "سرور ٹیسٹ ہو رہا ہے...", Toast.LENGTH_SHORT).show();
                     sendGeminiPromptAndSpeak(activity, "ایک جملے میں بتائیں کہ سروس آن لائن ہے۔",
                             new DirectReplyCallback() {
                                 @Override
                                 public void onSuccess(String replyText, int usedKeySlot) {
                                     liveMeta.setText(buildLiveStatusText(prefs));
-                                    showInfoDialog(activity, "Connected (Slot #" + usedKeySlot + ")", replyText);
+                                    showInfoDialog(activity, "منسلک (سلاٹ #" + usedKeySlot + ")", replyText);
                                 }
 
                                 @Override
                                 public void onError(String errorMessage) {
                                     liveMeta.setText(buildLiveStatusText(prefs));
-                                    showInfoDialog(activity, "Server Error", errorMessage);
+                                    showInfoDialog(activity, "سرور ایرر", errorMessage);
                                 }
                             });
                 });
 
         addActionLine(activity, box,
-                "14. Rotate API Key Slot", "Cycle active fallback slot (1-4)", "Rotate", () -> {
+                "14. سلاٹ بدلیں", "سلاٹ 1 سے 4 تک روٹیٹ کریں", "روٹیٹ", () -> {
                     int nextSlot = (clampSlot(prefs.getInt(KEY_ACTIVE_KEY_SLOT, 1)) % 4) + 1;
                     prefs.edit().putInt(KEY_ACTIVE_KEY_SLOT, nextSlot).apply();
                     liveMeta.setText(buildLiveStatusText(prefs));
-                    Toast.makeText(activity, "Active slot: #" + nextSlot, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "فعال سلاٹ: #" + nextSlot, Toast.LENGTH_SHORT).show();
                 });
 
         addActionLine(activity, box,
-                "15. Panel & Controls", "Inspect active state & copy summary", "Copy", () -> {
+                "15. پینل اور کنٹرولز", "حالت دیکھیں اور کاپی کریں", "کاپی", () -> {
                     String summary = buildLiveStatusText(prefs);
-                    copyToClipboard(activity, "App Musa Status", summary);
+                    copyToClipboard(activity, "حالت", summary);
                     showPanelDialog(activity, prefs);
                     if (listener != null) listener.onOpenSection("panel");
                 });
 
         addActionLine(activity, box,
-                "16. Library & Notebooks", "View saved config snapshot", "Open", () -> {
-                    String snapshot = "Prefs Store: " + PREFS_NAME
-                            + "\nModel: " + getModelId(activity)
-                            + "\nActive Mode: " + prefs.getString(KEY_MODE, "Auto")
-                            + "\nSlot: #" + clampSlot(prefs.getInt(KEY_ACTIVE_KEY_SLOT, 1))
-                            + "\nTTS Rate: " + prefs.getFloat(KEY_TTS_RATE, 1.0f);
-                    showInfoDialog(activity, "Library & Notebooks", snapshot);
+                "16. لائبریری اور نوٹ بکس", "محفوظ کنفگ اسنیپ شاٹ", "کھولیں", () -> {
+                    String snapshot = "اسٹور: " + PREFS_NAME
+                            + "\nماڈل: " + getModelId(activity)
+                            + "\nموڈ: " + prefs.getString(KEY_MODE, "Auto")
+                            + "\nسلاٹ: #" + clampSlot(prefs.getInt(KEY_ACTIVE_KEY_SLOT, 1))
+                            + "\nآواز رفتار: " + prefs.getFloat(KEY_TTS_RATE, 1.0f);
+                    showInfoDialog(activity, "لائبریری اور نوٹ بکس", snapshot);
                     if (listener != null) listener.onOpenSection("library");
                 });
 
         addActionLine(activity, box,
-                "17. Sync & Audit Log", "Check key slots, endpoint & TTS", "Check", () -> {
-                    showInfoDialog(activity, "Sync & Audit Log", buildLiveStatusText(prefs));
+                "17. سنک اور آڈٹ لاگ", "سلاٹس، اینڈ پوائنٹ اور آواز چیک کریں", "چیک", () -> {
+                    showInfoDialog(activity, "سنک اور آڈٹ لاگ", buildLiveStatusText(prefs));
                     if (listener != null) listener.onOpenSection("audit_log");
                 });
 
         addActionLine(activity, box,
-                "18. Profile & Custom Prompt", "Edit saved system prompt", "Edit", () -> {
+                "18. پروفائل اور کسٹم پرامپٹ", "سسٹم پرامپٹ میں ترمیم کریں", "ترمیم", () -> {
                     showPromptDialog(activity, prefs);
                     if (listener != null) listener.onOpenSection("profile");
                 });
 
         addActionLine(activity, box,
-                "19. Export / Import JSON", "Backup or restore config JSON", "JSON", () ->
+                "19. ایکسپورٹ / امپورٹ JSON", "بیک اپ یا بحالی", "JSON", () ->
                     showJsonDialog(activity, prefs, modelInput, key1, key2, key3, key4, proxyInput,
                             autoLogSwitch, ttsSwitch, autoRotateSwitch, overlayAutoSwitch, compactUiSwitch,
                             liveMeta, listener));
 
         addActionLine(activity, box,
-                "20. Reset Defaults", "Clear keys, proxy & restore defaults", "Reset", () ->
+                "20. ڈیفالٹس ری سیٹ", "کیز، پراکسی اور پرامپٹ صاف کریں", "ری سیٹ", () ->
                     new AlertDialog.Builder(activity)
-                            .setTitle("Reset Settings")
-                            .setMessage("Clear saved keys, proxy & custom prompt?")
-                            .setPositiveButton("Reset", (d, w) -> {
+                            .setTitle("سیٹنگز ری سیٹ")
+                            .setMessage("کیا محفوظ کیز، پراکسی اور پرامپٹ صاف کرنے ہیں؟")
+                            .setPositiveButton("ری سیٹ", (d, w) -> {
                                 stopSpeaking();
                                 prefs.edit().clear().apply();
                                 modelInput.setText(DEFAULT_MODEL_ID);
@@ -820,39 +820,39 @@ public final class TopBarSettingsHelper {
                                 overlayAutoSwitch.setChecked(false);
                                 compactUiSwitch.setChecked(false);
                                 liveMeta.setText(buildLiveStatusText(prefs));
-                                Toast.makeText(activity, "Defaults restored", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(activity, "ڈیفالٹس بحال ہو گئے", Toast.LENGTH_SHORT).show();
                                 if (listener != null) listener.onSettingsSaved();
                             })
-                            .setNegativeButton("Cancel", null)
+                            .setNegativeButton("منسوخ", null)
                             .show());
 
         addActionLine(activity, box,
-                "21. TTS Voice Speed", "Cycle 0.8x / 1.0x / 1.25x speech rate", "Speed", () -> {
+                "21. آواز کی رفتار", "0.8x / 1.0x / 1.25x تبدیل کریں", "رفتار", () -> {
                     float cur = prefs.getFloat(KEY_TTS_RATE, 1.0f);
                     float next = cur < 0.9f ? 1.0f : (cur < 1.15f ? 1.25f : 0.8f);
                     prefs.edit().putFloat(KEY_TTS_RATE, next).apply();
-                    speakReply(activity, "Voice speed " + next + "x");
-                    Toast.makeText(activity, "TTS Speed: " + next + "x", Toast.LENGTH_SHORT).show();
+                    speakReply(activity, "آواز کی رفتار " + next + "x");
+                    Toast.makeText(activity, "رفتار: " + next + "x", Toast.LENGTH_SHORT).show();
                 });
 
         addActionLine(activity, box,
-                "22. Replay Last Reply", "Speak & copy last service answer", "Speak", () -> {
+                "22. آخری جواب دوبارہ سنائیں", "کاپی اور بول کر سنائیں", "بولیں", () -> {
                     String last = prefs.getString(KEY_LAST_REPLY, "");
                     if (TextUtils.isEmpty(last)) {
-                        Toast.makeText(activity, "Koi reply save nahi", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(activity, "کوئی جواب محفوظ نہیں", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    copyToClipboard(activity, "Last Reply", last);
+                    copyToClipboard(activity, "آخری جواب", last);
                     speakReply(activity, last);
                 });
 
         addActionLine(activity, box,
-                "23. Flush Offline Queue", "Send next queued prompt now", "Send", () ->
+                "23. آف لائن کیو بھیجیں", "اگلا محفوظ پرامپٹ بھیجیں", "بھیجیں", () ->
                     flushOfflineQueue(activity, new DirectReplyCallback() {
                         @Override
                         public void onSuccess(String replyText, int usedKeySlot) {
                             liveMeta.setText(buildLiveStatusText(prefs));
-                            showInfoDialog(activity, "Queued Reply (Slot #" + usedKeySlot + ")", replyText);
+                            showInfoDialog(activity, "کیو جواب (سلاٹ #" + usedKeySlot + ")", replyText);
                         }
 
                         @Override
@@ -863,31 +863,31 @@ public final class TopBarSettingsHelper {
                     }));
 
         addActionLine(activity, box,
-                "24. Usage & Stats", "View OK / Fail calls & queue count", "Stats", () -> {
+                "24. استعمال اور اعداد و شمار", "کامیاب / ناکام کالز اور کیو", "اعداد", () -> {
                     int queueLen = 0;
                     try {
                         queueLen = new JSONArray(prefs.getString(KEY_OFFLINE_QUEUE, "[]")).length();
                     } catch (Exception ignored) {
                     }
-                    String stats = "OK Calls: " + prefs.getInt(KEY_OK_COUNT, 0)
-                            + "\nFail Calls: " + prefs.getInt(KEY_FAIL_COUNT, 0)
-                            + "\nQueued Prompts: " + queueLen;
-                    showInfoDialog(activity, "Usage & Stats", stats);
+                    String stats = "کامیاب کالز: " + prefs.getInt(KEY_OK_COUNT, 0)
+                            + "\nناکام کالز: " + prefs.getInt(KEY_FAIL_COUNT, 0)
+                            + "\nکیو میں پرامپٹس: " + queueLen;
+                    showInfoDialog(activity, "استعمال اور اعداد و شمار", stats);
                 });
 
         addActionLine(activity, box,
-                "25. Clear Queue & Reply", "Keep keys; clear queue & cache", "Clear", () -> {
+                "25. کیو اور کیش صاف کریں", "کیز محفوظ؛ کیو اور جواب صاف", "صاف", () -> {
                     stopSpeaking();
                     prefs.edit()
                             .putString(KEY_OFFLINE_QUEUE, "[]")
                             .putString(KEY_LAST_REPLY, "")
                             .apply();
                     liveMeta.setText(buildLiveStatusText(prefs));
-                    Toast.makeText(activity, "Queue & cache cleared", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "کیو اور کیش صاف ہو گیا", Toast.LENGTH_SHORT).show();
                 });
 
         Button saveBtn = new Button(activity);
-        saveBtn.setText("26. Save Settings");
+        saveBtn.setText("26. سیٹنگز محفوظ کریں");
         saveBtn.setTextColor(Color.parseColor("#0F172A"));
         saveBtn.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable saveBg = new GradientDrawable();
@@ -916,7 +916,7 @@ public final class TopBarSettingsHelper {
                     .putBoolean(KEY_COMPACT_UI, compactUiSwitch.isChecked())
                     .apply();
             liveMeta.setText(buildLiveStatusText(prefs));
-            Toast.makeText(activity, "App Musa settings saved", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "سیٹنگز محفوظ ہو گئیں", Toast.LENGTH_SHORT).show();
             if (listener != null) listener.onSettingsSaved();
             dialog.dismiss();
         });
@@ -963,9 +963,9 @@ public final class TopBarSettingsHelper {
         jsonBox.setPadding(pad, pad, pad, pad);
 
         new AlertDialog.Builder(activity)
-                .setTitle("Export / Import JSON")
+                .setTitle("ایکسپورٹ / امپورٹ JSON")
                 .setView(jsonBox)
-                .setPositiveButton("Import", (d, w) -> {
+                .setPositiveButton("امپورٹ", (d, w) -> {
                     try {
                         JSONObject in = new JSONObject(jsonBox.getText().toString().trim());
                         String importedModel = in.optString(KEY_MODEL_ID, DEFAULT_MODEL_ID);
@@ -999,14 +999,14 @@ public final class TopBarSettingsHelper {
                                 .putString(KEY_SYSTEM_PROMPT, in.optString(KEY_SYSTEM_PROMPT, ""))
                                 .apply();
                         liveMeta.setText(buildLiveStatusText(prefs));
-                        Toast.makeText(activity, "JSON imported", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(activity, "JSON امپورٹ ہو گیا", Toast.LENGTH_SHORT).show();
                         if (listener != null) listener.onSettingsSaved();
                     } catch (Exception e) {
-                        Toast.makeText(activity, "Invalid JSON", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(activity, "غلط JSON", Toast.LENGTH_SHORT).show();
                     }
                 })
-                .setNeutralButton("Copy", (d, w) -> copyToClipboard(activity, "App Musa JSON", jsonBox.getText().toString()))
-                .setNegativeButton("Close", null)
+                .setNeutralButton("کاپی", (d, w) -> copyToClipboard(activity, "JSON", jsonBox.getText().toString()))
+                .setNegativeButton("بند کریں", null)
                 .show();
     }
 
@@ -1025,47 +1025,47 @@ public final class TopBarSettingsHelper {
             queueLen = new JSONArray(prefs.getString(KEY_OFFLINE_QUEUE, "[]")).length();
         } catch (Exception ignored) {
         }
-        return "Mode: " + mode
-                + " | Model: " + model
-                + " | Slot: #" + slot
-                + " | API: " + (configuredKeys > 0 ? configuredKeys + "/4 Ready" : "Missing")
-                + " | Q: " + queueLen;
+        return "موڈ: " + mode
+                + " | ماڈل: " + model
+                + " | سلاٹ #" + slot
+                + " | کیز: " + configuredKeys + "/4"
+                + " | کیو: " + queueLen;
     }
 
     private static void copyToClipboard(Activity activity, String label, String text) {
         ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText(label, text));
-            Toast.makeText(activity, "Copied to clipboard", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "کاپی ہو گیا", Toast.LENGTH_SHORT).show();
         }
     }
 
     private static void showPanelDialog(Activity activity, SharedPreferences prefs) {
         String summary = buildLiveStatusText(prefs);
         new AlertDialog.Builder(activity)
-                .setTitle("Live Engine Panel")
+                .setTitle("لائیو انجن پینل")
                 .setMessage(summary)
-                .setPositiveButton("Copy Status", (d, w) -> copyToClipboard(activity, "App Musa Status", summary))
-                .setNegativeButton("Close", null)
+                .setPositiveButton("حالت کاپی کریں", (d, w) -> copyToClipboard(activity, "حالت", summary))
+                .setNegativeButton("بند کریں", null)
                 .show();
     }
 
     private static void showPromptDialog(Activity activity, SharedPreferences prefs) {
         EditText input = new EditText(activity);
         input.setText(prefs.getString(KEY_SYSTEM_PROMPT, ""));
-        input.setHint("Enter system prompt / persona rules");
+        input.setHint("سسٹم پرامپٹ لکھیں");
         input.setMinLines(3);
         int pad = dp(activity, 14);
         input.setPadding(pad, pad, pad, pad);
 
         new AlertDialog.Builder(activity)
-                .setTitle("Profile & Custom Prompt")
+                .setTitle("پروفائل اور کسٹم پرامپٹ")
                 .setView(input)
-                .setPositiveButton("Save", (d, w) -> {
+                .setPositiveButton("محفوظ کریں", (d, w) -> {
                     prefs.edit().putString(KEY_SYSTEM_PROMPT, input.getText().toString().trim()).apply();
-                    Toast.makeText(activity, "Prompt saved", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "پرامپٹ محفوظ ہو گیا", Toast.LENGTH_SHORT).show();
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("منسوخ", null)
                 .show();
     }
 
@@ -1073,7 +1073,7 @@ public final class TopBarSettingsHelper {
         new AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setMessage(message)
-                .setPositiveButton("OK", null)
+                .setPositiveButton("ٹھیک ہے", null)
                 .show();
     }
 
@@ -1096,7 +1096,7 @@ public final class TopBarSettingsHelper {
 
         EditText input = new EditText(activity);
         input.setText(initial);
-        input.setHint(TextUtils.isEmpty(initial) ? "Enter " + label : null);
+        input.setHint(TextUtils.isEmpty(initial) ? label + " درج کریں" : null);
         input.setHintTextColor(Color.parseColor("#64748B"));
         input.setTextColor(Color.parseColor("#FFFFFF"));
         input.setTextSize(14f);
